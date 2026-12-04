@@ -19,10 +19,10 @@ const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;'
 // The palette, grouped by what each part does. Parts appear in the order listed.
 const CATEGORIES = [
   { id: 'power', name: 'Power', color: '#f5a000', items: ['battery'] },
-  { id: 'inputs', name: 'Inputs', color: '#ff8a3d', items: ['switch', 'button', 'selector2', 'selector', 'selector4', 'keypad', 'dial'] },
+  { id: 'inputs', name: 'Inputs', color: '#ff8a3d', items: ['onoff', 'switch', 'button', 'selector2', 'selector', 'selector4', 'keypad', 'dial'] },
   { id: 'sensors', name: 'Sensors', color: '#00a99d', items: ['lightsensor', 'doorsensor'] },
   { id: 'outputs', name: 'Outputs', color: '#ffc83d', items: ['bulb', 'buzzer', 'lcd', 'dicescreen', 'chest'] },
-  { id: 'logic', name: 'Logic Gates', color: '#3dbbff', items: ['and', 'or', 'xor', 'not'] },
+  { id: 'logic', name: 'Logic Gates', color: '#3dbbff', items: ['and', 'or', 'xor', 'not', 'nand', 'nor'] },
   { id: 'timing', name: 'Timing', color: '#e86a92', items: ['clock', 'ticker', 'timer', 'delay', 'seq3', 'seq4', 'stopwatch'] },
   { id: 'chips', name: 'Chips', color: '#8a63ff', items: ['calculator', 'memory', 'adder', 'counter', 'toggle', 'random', 'codelock'] },
   { id: 'wiring', name: 'Converters & Wiring', color: '#2bb673', items: ['bits2num', 'num2bits', 'crossover'] },
@@ -261,6 +261,21 @@ const TYPES = {
         `<text x="10" y="18" class="t-tag">${on ? 'ON' : 'OFF'}</text>`;
     },
   },
+  // A switch with its own power, so circuits with lots of inputs don't need a battery wire to each one.
+  onoff: {
+    label: 'On/Off Switch', icon: '🔛', color: '#ff8a3d', w: 90, h: 56,
+    desc: 'A switch with its own little battery inside. Tap it to turn it ON or OFF. Handy when you need lots of inputs.',
+    inputs: [], outputs: [sig('out')],
+    init: () => ({ on: false }),
+    eval: c => ({ out: c.state.on }),
+    onClick: c => { c.state.on = !c.state.on; },
+    draw: c => {
+      const on = c.state.on;
+      return `<rect x="14" y="16" width="50" height="26" rx="13" fill="${on ? '#ffcf33' : '#2e3150'}"/>` +
+        `<circle cx="${on ? 51 : 27}" cy="29" r="10" fill="#fff"/>` +
+        `<text x="39" y="54" class="t-tiny" text-anchor="middle">${on ? 'ON' : 'OFF'}</text>`;
+    },
+  },
   button: {
     label: 'Push Button', icon: '🔴', color: '#ff8a3d', w: 80, h: 72,
     desc: 'Power gets through only while you hold it down.',
@@ -329,6 +344,8 @@ const TYPES = {
   or: gate('OR', '#25b7a8', (a, b) => a || b, true, 'ON when EITHER input is ON (or both).'),
   xor: gate('XOR', '#6a7cff', (a, b) => a !== b, true, 'ON when the two inputs are DIFFERENT.'),
   not: gate('NOT', '#e0559b', a => !a, false, 'Flips it! ON becomes OFF, OFF becomes ON.'),
+  nand: gate('NAND', '#1f7fbf', (a, b) => !(a && b), true, 'NOT-AND: OFF only when BOTH inputs are ON. Every other gate can be built from NANDs!'),
+  nor: gate('NOR', '#1c9488', (a, b) => !(a || b), true, 'NOT-OR: ON only when BOTH inputs are OFF.'),
 
   /* Smart chips */
   keypad: {

@@ -930,6 +930,30 @@ function paletteDrag(e, item, size, place) {
 
 /* ---------- examples ---------- */
 
+// A full adder: adds two bits plus a carry, giving a sum bit and a carry out. Five gates:
+// sum = a XOR b XOR carry-in, carry-out = (a AND b) OR ((a XOR b) AND carry-in).
+// Written as a chip recipe (see chips.js) so the 4-bit adder example can fill boxes with it.
+const FULL_ADDER = {
+  name: 'Full Adder', w: 500, h: 280,
+  plugNames: { L0: 'a', L1: 'b', L2: 'carry in', R0: 'sum', R1: 'carry out' },
+  members: [
+    { id: 'x1', type: 'xor', dx: 70, dy: 50, state: {} },
+    { id: 'a1', type: 'and', dx: 70, dy: 170, state: {} },
+    { id: 'x2', type: 'xor', dx: 210, dy: 40, state: {} },
+    { id: 'a2', type: 'and', dx: 210, dy: 130, state: {} },
+    { id: 'o1', type: 'or', dx: 340, dy: 170, state: {} },
+  ],
+  wires: [
+    ['@box', 'L0i', 'x1', 'a'], ['@box', 'L0i', 'a1', 'a'],
+    ['@box', 'L1i', 'x1', 'b'], ['@box', 'L1i', 'a1', 'b'],
+    ['@box', 'L2i', 'x2', 'b'], ['@box', 'L2i', 'a2', 'b'],
+    ['x1', 'out', 'x2', 'a'], ['x1', 'out', 'a2', 'a'],
+    ['x2', 'out', '@box', 'R0i'],
+    ['a1', 'out', 'o1', 'a'], ['a2', 'out', 'o1', 'b'],
+    ['o1', 'out', '@box', 'R1i'],
+  ].map(([fc, fp, tc, tp]) => ({ from: { c: fc, p: fp }, to: { c: tc, p: tp } })),
+};
+
 const EXAMPLES = {
   doorbell: {
     icon: '🔔', name: 'Doorbell', blurb: 'Press the button, hear the bell.',
@@ -1057,6 +1081,76 @@ const EXAMPLES = {
       b.wire(bat, 'out', s1, 'in'); b.wire(bat, 'out', s2, 'in');
       b.wire(s1, 'out', g, 'a'); b.wire(s2, 'out', g, 'b');
       b.wire(g, 'out', bulb, 'in');
+    },
+  },
+  stairs: {
+    icon: '🪜', name: 'Stair light', blurb: 'Two switches, one light: either switch flips it.',
+    tip: 'Tap either switch: the light changes every time. That\'s an XOR gate (ON when the switches are DIFFERENT), and it\'s how the lights on real staircases are wired!',
+    build(b) {
+      const up = b.add('onoff', 60, 60), down = b.add('onoff', 60, 220), x = b.add('xor', 260, 140), bulb = b.add('bulb', 430, 130);
+      up.name = 'Upstairs'; down.name = 'Downstairs'; bulb.name = 'Stair light';
+      b.wire(up, 'out', x, 'a'); b.wire(down, 'out', x, 'b');
+      b.wire(x, 'out', bulb, 'in');
+    },
+  },
+  voting: {
+    icon: '🗳️', name: 'Voting machine', blurb: 'The light comes on when at least two of three vote yes.',
+    tip: 'Each voter taps their switch for YES. Each AND gate checks one pair of voters, and the OR gates light the bulb if ANY pair both said yes, so two votes out of three wins.',
+    build(b) {
+      const A = b.add('onoff', 40, 50), B = b.add('onoff', 40, 190), C = b.add('onoff', 40, 330);
+      A.name = 'Voter A'; B.name = 'Voter B'; C.name = 'Voter C';
+      const ab = b.add('and', 220, 60), bc = b.add('and', 220, 200), ac = b.add('and', 220, 340);
+      const or1 = b.add('or', 390, 120), or2 = b.add('or', 550, 220), bulb = b.add('bulb', 710, 210);
+      bulb.name = 'Yes wins!'; bulb.state.color = 2;
+      b.wire(A, 'out', ab, 'a'); b.wire(B, 'out', ab, 'b');
+      b.wire(B, 'out', bc, 'a'); b.wire(C, 'out', bc, 'b');
+      b.wire(A, 'out', ac, 'a'); b.wire(C, 'out', ac, 'b');
+      b.wire(ab, 'out', or1, 'a'); b.wire(bc, 'out', or1, 'b');
+      b.wire(or1, 'out', or2, 'a'); b.wire(ac, 'out', or2, 'b');
+      b.wire(or2, 'out', bulb, 'in');
+    },
+  },
+  switchCode: {
+    icon: '🔑', name: 'Secret switch code', blurb: 'Only one pattern of switches unlocks it.',
+    tip: 'Find the secret pattern of switches that lights the bulb! (Hint: look at which switches go through a NOT gate.) Then move the NOT gates around to make your own code.',
+    build(b) {
+      const s = [40, 150, 260, 370].map((y, k) => { const sw = b.add('onoff', 40, y); sw.name = 'Switch ' + (k + 1); return sw; });
+      const n2 = b.add('not', 180, 146), n4 = b.add('not', 180, 366);
+      const g1 = b.add('and', 340, 110), g2 = b.add('and', 340, 320), g3 = b.add('and', 500, 220), bulb = b.add('bulb', 660, 210);
+      bulb.name = 'Unlocked!'; bulb.state.color = 2;
+      b.wire(s[1], 'out', n2, 'a'); b.wire(s[3], 'out', n4, 'a');
+      b.wire(s[0], 'out', g1, 'a'); b.wire(n2, 'out', g1, 'b');
+      b.wire(s[2], 'out', g2, 'a'); b.wire(n4, 'out', g2, 'b');
+      b.wire(g1, 'out', g3, 'a'); b.wire(g2, 'out', g3, 'b');
+      b.wire(g3, 'out', bulb, 'in');
+    },
+  },
+  adder4: {
+    icon: '🧠', name: '4-bit adder', blurb: 'Add numbers using nothing but logic gates.',
+    tip: 'Turn the dials (0 to 15). Each number is split into bits, four Full Adder boxes add them one bit at a time, passing the carry down, and the bits are joined back into the answer. Open a Full Adder (+) to see its five gates, and press ⭐ to save it as your own chip.',
+    build(b) {
+      const dA = b.add('dial', 20, 80), dB = b.add('dial', 20, 500);
+      dA.name = 'A (0 to 15)'; dB.name = 'B (0 to 15)'; dA.state.value = 5; dB.state.value = 3;
+      const nA = b.add('num2bits', 180, 56), nB = b.add('num2bits', 180, 476);
+      b.wire(dA, 'out', nA, 'in'); b.wire(dB, 'out', nB, 'in');
+      const sumBits = b.add('bits2num', 720, 270), answer = b.add('lcd', 880, 295), carry = b.add('bulb', 720, 568);
+      answer.name = 'Answer'; carry.name = '+16'; carry.state.color = 1;
+      const bits = [1, 2, 4, 8], adders = bits.map((v, i) => {
+        const fa = b.add('box', 440, 30 + i * 170);
+        fillBox(fa, FULL_ADDER);
+        fa.name = `Full Adder (${v}s)`;
+        return fa;
+      });
+      updateBoxes();   // work out the boxes' plugs before wiring to them
+      adders.forEach((fa, i) => {
+        b.wire(nA, 'b' + bits[i], fa, 'L0');
+        b.wire(nB, 'b' + bits[i], fa, 'L1');
+        b.wire(fa, 'R0', sumBits, 'b' + bits[i]);
+        if (i > 0) b.wire(adders[i - 1], 'R1', fa, 'L2');   // the carry ripples down
+      });
+      b.wire(adders[3], 'R1', carry, 'in');
+      b.wire(sumBits, 'out', answer, 'in');
+      for (const fa of adders) fa.state.closed = true;
     },
   },
   counter: {
