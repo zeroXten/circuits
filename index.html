@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Circuit Playground</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>⚡ Circuit Playground</h1>
+      <button class="chip primary" id="projectsBtn">📚 Examples</button>
+      <button class="chip primary" id="myProjectsBtn">📂 My Projects</button>
+      <div class="spacer"></div>
+      <div class="project-title">
+        <button class="project-name" id="projectName" title="Click to rename">Untitled circuit</button>
+        <span class="project-dirty" id="projectDirty" hidden>● not saved</span>
+        <button class="chip save" id="saveBtn" title="Save (Ctrl/⌘ + S)">💾 Save</button>
+      </div>
+      <div class="spacer"></div>
+      <button class="chip" id="sound">🔊 Sound</button>
+      <button class="chip danger" id="clear">🧹 Clear</button>
+    </header>
+
+    <aside id="palette"></aside>
+
+    <main class="stage">
+      <svg id="board">
+        <defs>
+          <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+            <circle cx="10" cy="10" r="1.6" fill="#d6cff5"/>
+          </pattern>
+        </defs>
+        <g id="world">
+          <rect x="-20000" y="-20000" width="40000" height="40000" fill="url(#dots)"/>
+          <g id="boxes"></g>
+          <g id="wires"></g>
+          <g id="comps"></g>
+          <g id="ports"></g>
+          <g id="overlay"></g>
+        </g>
+      </svg>
+
+      <div class="legend">
+        <span><i class="lg sig"></i>on / off</span>
+        <span><i class="lg keys"></i>keys</span>
+        <span><i class="lg num"></i>numbers</span>
+      </div>
+
+      <div id="welcome">
+        <div class="card">
+          <div class="big">👋 Let's build a circuit!</div>
+          <p>Drag a part from the left onto the board, then drag from one coloured dot to another to wire them up.</p>
+          <p>Or start from an example:</p>
+          <div class="proj-grid" data-projects></div>
+        </div>
+      </div>
+
+      <div id="projects" hidden>
+        <div class="proj-title">Try an example</div>
+        <div class="proj-grid" data-projects></div>
+      </div>
+
+      <div id="myProjects" hidden>
+        <div class="proj-title">My Projects</div>
+        <div class="my-toolbar">
+          <button class="chip" data-new>➕ New blank board</button>
+          <button class="chip" data-saveas>💾 Save as new…</button>
+          <button class="chip" data-import>⬆️ Import from file…</button>
+          <button class="chip" data-export-board>⬇️ Export this board</button>
+        </div>
+        <div class="my-grid" data-list></div>
+        <input type="file" id="importFile" accept=".json,application/json" multiple hidden>
+      </div>
+
+      <div id="trash" title="Drop a part here to throw it away">🗑️</div>
+      <div id="tip"></div>
+    </main>
+  </div>
+
+  <script src="js/components.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/projects.js"></script>
+  <script src="js/chips.js"></script>
+</body>
+</html>
