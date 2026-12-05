@@ -147,6 +147,14 @@ function wireType(w) {
   return la !== 'any' ? la : laneType(b.id, w.to.p);
 }
 
+// Forget all behind-the-scenes part state (presses, timers, sounds). Needed whenever the whole
+// board is replaced, because new parts reuse ids like "c1" and must not inherit the old ones' state.
+function resetRuntime() {
+  for (const r of rt.values()) { r.el?.remove(); stopTone(r); }
+  rt.clear();
+  pulses.clear();
+}
+
 function addComp(type, x, y) {
   const T = TYPES[type];
   const c = { id: 'c' + circuit.nextId++, type, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10, state: T.init ? T.init() : {} };
@@ -162,7 +170,7 @@ function removeComp(id) {
 
 // Throwing a box away throws away what is inside it too (after asking).
 function deleteComp(c) {
-  if (c.type === 'box') {
+  if (isContainer(c)) {
     const inside = boxMembers(c);
     if (inside.length && !confirm(`Throw away this box and the ${inside.length} part${inside.length > 1 ? 's' : ''} inside it?`)) return;
     for (const id of inside) removeComp(id);
@@ -247,6 +255,9 @@ function pressKey(c, key) {
 
 /* ---------- boxes ---------- */
 
+// Boxes and robot chassis are containers: parts dropped inside belong to them and move with them.
+const isContainer = c => !!TYPES[c.type]?.container;
+
 // Is part c sitting completely inside open box `box`, below its title bar?
 function fullyInside(c, box) {
   const { w, h } = sizeOf(box), s = sizeOf(c);
@@ -255,7 +266,7 @@ function fullyInside(c, box) {
 
 // Only used once, for boxes saved before membership was remembered.
 function computeMembers(box) {
-  return circuit.comps.filter(c => c !== box && c.type !== 'box' && fullyInside(c, box)).map(c => c.id);
+  return circuit.comps.filter(c => c !== box && !isContainer(c) && fullyInside(c, box)).map(c => c.id);
 }
 
 // A box remembers which parts are in it. A part only joins when you drop it inside an open box,
@@ -264,20 +275,20 @@ const boxMembers = box => box.state.members || [];
 
 // The open box a part would join if it were dropped where it is now (the topmost one).
 function dropBoxFor(c) {
-  if (c.type === 'box') return null;
+  if (isContainer(c)) return null;
   for (let k = circuit.comps.length - 1; k >= 0; k--) {
     const b = circuit.comps[k];
-    if (b.type === 'box' && !b.state.closed && fullyInside(c, b)) return b;
+    if (isContainer(b) && !b.state.closed && fullyInside(c, b)) return b;
   }
   return null;
 }
 
 // After a part is dropped: it belongs to the box it was dropped in, and no other.
 function settleIntoBox(c) {
-  if (c.type === 'box') return;
+  if (isContainer(c)) return;
   const target = dropBoxFor(c);
   for (const b of circuit.comps) {
-    if (b.type !== 'box') continue;
+    if (!isContainer(b)) continue;
     const m = (b.state.members || []).filter(id => id !== c.id);
     if (b === target) m.push(c.id);
     b.state.members = m;
@@ -301,9 +312,10 @@ let hiddenBy = new Map();   // part id -> the closed box hiding it
 function updateBoxes() {
   hiddenBy = new Map();
   for (const box of circuit.comps) {
-    if (box.type !== 'box') continue;
+    if (!isContainer(box)) continue;
     if (!Array.isArray(box.state.members)) box.state.members = computeMembers(box);
     box.state.members = box.state.members.filter(id => compById(id));
+    if (box.type !== 'box') continue;   // the rest is about a Box's plugs
     const members = box.state.members.map(compById);
     if (box.state.closed) for (const m of members) hiddenBy.set(m.id, box);
     let nIn = 0, nOut = 0;
@@ -332,7 +344,30 @@ function boxPlugLabel(box, innerId) {
 
 function toggleBox(box) { box.state.closed = !box.state.closed; }
 
-const ctx = { now: 0, rt: getRt, pressKey, sendKeys, tone, laneType, boxPlugLabel };
+// Which mounting spots of a robot chassis have a part in them.
+function mountedZones(chassis) {
+  const used = new Set();
+  for (const id of boxMembers(chassis)) { const m = compById(id), z = m && mountZone(chassis, m); if (z) used.add(z.name); }
+  return used;
+}
+
+/* ---------- keyboard keys ---------- */
+
+// Which physical keys are held down right now (by their position on the keyboard, e.g. "KeyF").
+const heldKeys = new Set();
+let choosingKeyFor = null;   // a Keyboard Key part waiting for you to press its new key
+const keyHeld = code => heldKeys.has(code);
+const keyInUse = code => circuit.comps.some(c => c.type === 'key' && c.state.code === code);
+function keyLabel(e) {
+  const arrows = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+  if (arrows[e.key]) return arrows[e.key];
+  if (e.key === ' ') return 'Space';
+  return e.key.length === 1 ? e.key.toUpperCase() : e.key;
+}
+window.addEventListener('keyup', e => heldKeys.delete(e.code));
+window.addEventListener('blur', () => heldKeys.clear());   // don't leave keys "stuck" when you switch away
+
+const ctx = { now: 0, rt: getRt, keyHeld, chooseKey: c => { choosingKeyFor = choosingKeyFor === c.id ? null : c.id; }, choosingKey: c => choosingKeyFor === c.id, pressKey, sendKeys, tone, laneType, boxPlugLabel, editProgram: c => openProgramEditor(c), mounted: mountedZones };
 
 /* ---------- simulation ---------- */
 
@@ -437,6 +472,23 @@ function wireBody(type, d, pts, v, now, id) {
     }
     return s;
   }
+  if (type === 'pwr') {
+    // Power: a thick red cable, bright with moving sparks when power is flowing.
+    return `<path d="${d}" class="w-base" stroke="${v ? '#e03131' : '#8f3b3b'}" stroke-width="9"/>` +
+      (v ? `<path d="${d}" class="w-flow" stroke="#ffd8a8" stroke-width="3" stroke-dasharray="0 14" stroke-dashoffset="${off}"/>` : '');
+  }
+  if (type === 'rod') {
+    // A steering rod: a thin silver rod, with a bend marker showing which way it's pushing.
+    const m = bez(pts, 0.5), turn = typeof v === 'number' ? v : 0;
+    return `<path d="${d}" class="w-base" stroke="#495057" stroke-width="5"/><path d="${d}" class="w-base" stroke="#ced4da" stroke-width="2"/>` +
+      (turn ? `<text x="${m.x}" y="${m.y - 8}" text-anchor="middle" class="t-pulse" style="fill:#495057">${turn < 0 ? '◀' : '▶'}</text>` : '');
+  }
+  if (type === 'axle') {
+    // An axle: a grey striped shaft whose stripes run along it while it turns (backwards if reversing).
+    const turn = v ? (-(now * 0.04 * v)) % 1008 : 0;
+    return `<path d="${d}" class="w-base" stroke="#868e96" stroke-width="10"/>` +
+      `<path d="${d}" class="w-flow" stroke="${v ? '#dee2e6' : '#adb5bd'}" stroke-width="10" stroke-linecap="butt" stroke-dasharray="4 8" stroke-dashoffset="${turn}"/>`;
+  }
   // keys
   let s = `<path d="${d}" class="w-base" stroke="#2bb673" stroke-width="5" stroke-dasharray="2 9"/>`;
   const arr = (pulses.get(id) || []).filter(p => now - p.t < 450);
@@ -448,7 +500,8 @@ function wireBody(type, d, pts, v, now, id) {
   return s;
 }
 
-function renderWires(now) {
+function renderWires(now, front) {
+  const out = { back: '', front: '' };
   let s = '';
   // Where a wire end is drawn: at its plug, or, if the plug is hidden in a closed box, at the box's edge.
   const endAt = (c, pid, isSource) => {
@@ -477,22 +530,31 @@ function renderWires(now) {
       s += `<g data-delwire="${w.id}" class="delbtn" transform="translate(${m.x},${m.y})"><circle r="14"/><path d="M-5,-5L5,5M5,-5L-5,5"/></g>`;
     }
     s += '</g>';
+    // In front if it touches something inside an open box. A wire to an open box's outside face
+    // comes from outside, so it stays behind.
+    const inFront = (c, d) => front.has(c.id) && !(c.type === 'box' && !d.inner);
+    out[inFront(a, da) || inFront(b, db) ? 'front' : 'back'] += s;
+    s = '';
   }
-  return s;
+  return out;
 }
 
 function portShape(type, on) {
   if (type === 'any') return '<circle r="7" class="pshape"/>';
   if (type === 'sig') return `<circle r="7" class="pshape${on ? ' on' : ''}"/>`;
   if (type === 'keys') return '<rect x="-6" y="-6" width="12" height="12" transform="rotate(45)" class="pshape"/>';
+  if (type === 'pwr') return `<path d="M0,-9 L8,0 L0,9 L-8,0 Z" class="pshape${on ? ' on' : ''}"/>`;
+  if (type === 'axle') return '<path d="M-8,0 L-4,-7 L4,-7 L8,0 L4,7 L-4,7 Z" class="pshape"/>';
+  if (type === 'rod') return '<rect x="-8" y="-4" width="16" height="8" rx="4" class="pshape"/>';
   return '<rect x="-7" y="-7" width="14" height="14" rx="3" class="pshape"/>';
 }
 
-function renderPorts(now) {
+function renderPorts(now, front) {
   const wiring = drag?.kind === 'wire' ? drag : null;
-  let s = '';
+  const out = { back: '', front: '' };
   for (const c of circuit.comps) {
     const r = getRt(c);
+    let s = '';
     for (const dir of ['in', 'out', 'any']) {
       for (const p of portList(c, dir)) {
         if (portHidden(c, p)) continue;
@@ -505,13 +567,14 @@ function renderPorts(now) {
           else if (canConnect(wiring.from, { c: c.id, p: p.id, dir, type })) extra = `<circle r="${(13 + 3 * Math.sin(now / 140)).toFixed(1)}" class="ring"/>`;
           else if (!isFrom) cls += ' dim';
         }
-        const on = type === 'sig' && (dir === 'in' ? r.in[p.id] : dir === 'out' ? r.out[p.id] : (r.in[p.id] ?? r.out[p.id]));
+        const on = (type === 'sig' || type === 'pwr') && (dir === 'in' ? r.in[p.id] : dir === 'out' ? r.out[p.id] : (r.in[p.id] ?? r.out[p.id]));
         s += `<g class="${cls}" data-c="${c.id}" data-p="${p.id}" data-dir="${dir}" transform="translate(${pos.x},${pos.y})">` +
           `<circle r="14" class="phit"/>${extra}${portShape(type, on)}</g>`;
       }
     }
+    out[front.has(c.id) ? 'front' : 'back'] += s;
   }
-  return s;
+  return out;
 }
 
 function renderTemp() {
@@ -531,28 +594,28 @@ function renderTemp() {
 
 // Boxes sit underneath wires and parts.
 const boxLayer = document.getElementById('boxes');
-const layerFor = c => (c.type === 'box' ? boxLayer : compLayer);
+const frontBoxLayer = document.getElementById('frontBoxes');
+const frontWireLayer = document.getElementById('frontWires');
+const frontCompLayer = document.getElementById('frontComps');
+const frontPortLayer = document.getElementById('frontPorts');
 
-// Parts that overlap an open box without belonging to it are drawn see-through,
-// so it's clear they are only sitting on top of it.
-function partsOverOpenBoxes() {
-  const members = new Set(), open = [];
-  for (const b of circuit.comps) if (b.type === 'box') { boxMembers(b).forEach(id => members.add(id)); if (!b.state.closed) open.push(b); }
-  const out = new Set();
-  for (const c of circuit.comps) {
-    if (c.type === 'box' || members.has(c.id) || (drag?.kind === 'move' && drag.c === c)) continue;
-    const s = sizeOf(c);
-    for (const b of open) {
-      const bs = sizeOf(b);
-      if (c.x < b.x + bs.w && c.x + s.w > b.x && c.y < b.y + bs.h && c.y + s.h > b.y) { out.add(c.id); break; }
-    }
+// Open boxes, what is inside them, and whatever is being dragged are drawn in front of everything
+// else, so an open box's (mostly solid) background hides the clutter behind it.
+function frontSet() {
+  const f = new Set();
+  for (const b of circuit.comps) {
+    if (!isContainer(b) || b.state.closed) continue;
+    f.add(b.id);
+    boxMembers(b).forEach(id => f.add(id));
   }
-  return out;
+  if (drag?.kind === 'move') { f.add(drag.c.id); (drag.carry || []).forEach(m => f.add(m.id)); }
+  return f;
 }
+const layerFor = (c, front) => front.has(c.id) ? (isContainer(c) ? frontBoxLayer : frontCompLayer) : (isContainer(c) ? boxLayer : compLayer);
 
 function render(now) {
   const dropTarget = drag?.kind === 'move' && drag.moved ? dropBoxFor(drag.c) : null;
-  const ghosted = partsOverOpenBoxes();
+  const front = frontSet();
   world.setAttribute('transform', `translate(${pan.x},${pan.y})`);
   const alive = new Set();
   for (const c of circuit.comps) {
@@ -562,13 +625,13 @@ function render(now) {
       r.el = document.createElementNS(SVGNS, 'g');
       r.el.setAttribute('class', 'comp');
       r.el.dataset.id = c.id;
-      layerFor(c).appendChild(r.el);
     }
+    const layer = layerFor(c, front);
+    if (r.el.parentNode !== layer) layer.appendChild(r.el);
     r.el.style.display = hiddenBy.has(c.id) ? 'none' : '';
     r.el.setAttribute('transform', `translate(${c.x},${c.y})`);
     r.el.classList.toggle('selected', sel?.kind === 'comp' && sel.id === c.id);
-    if (c.type === 'box') r.el.classList.toggle('drop-target', !!dropTarget && dropTarget === c);
-    else r.el.classList.toggle('ghost-over-box', ghosted.has(c.id));
+    if (isContainer(c)) r.el.classList.toggle('drop-target', !!dropTarget && dropTarget === c);
     const html = compHtml(c);
     if (html !== r.html) { r.el.innerHTML = html; r.html = html; }
   }
@@ -576,16 +639,21 @@ function render(now) {
   for (const [id, r] of rt) if (!alive.has(id)) { r.el?.remove(); stopTone(r); rt.delete(id); }
   if (sel?.kind === 'wire' && !circuit.wires.some(w => w.id === sel.id)) sel = null;
 
-  wireLayer.innerHTML = renderWires(now);
-  portLayer.innerHTML = renderPorts(now);
+  const wires = renderWires(now, front), ports = renderPorts(now, front);
+  wireLayer.innerHTML = wires.back;
+  frontWireLayer.innerHTML = wires.front;
+  portLayer.innerHTML = ports.back;
+  frontPortLayer.innerHTML = ports.front;
   overlay.innerHTML = renderTemp();
-  welcome.hidden = circuit.comps.length > 0;
+  // The welcome card is for an empty board, unless you're following a handbook project.
+  welcome.hidden = circuit.comps.length > 0 || (typeof guideProject !== 'undefined' && !!guideProject);
 }
 
 function loop() {
   const now = performance.now();
   simulate(now);
   render(now);
+  if (typeof arenaFrame === 'function') arenaFrame(now);   // robots drive in the Arena (arena.js)
   requestAnimationFrame(loop);
 }
 
@@ -609,7 +677,7 @@ function findSnap(w, from) {
     if (c.id === from.c || hiddenBy.has(c.id)) continue;
     const { w: cw, h: ch } = sizeOf(c);
     // A box is big, so pointing inside it shouldn't grab its plugs; only nearby plugs count.
-    const inside = c.type !== 'box' && w.x >= c.x - 12 && w.x <= c.x + cw + 12 && w.y >= c.y - 12 && w.y <= c.y + ch + 12;
+    const inside = !isContainer(c) && w.x >= c.x - 12 && w.x <= c.x + cw + 12 && w.y >= c.y - 12 && w.y <= c.y + ch + 12;
     for (const dir of ['in', 'out', 'any']) {
       for (const p of portList(c, dir)) {
         if (portHidden(c, p)) continue;
@@ -668,15 +736,15 @@ board.addEventListener('pointerdown', e => {
   }
 
   const compEl = tg.closest('.comp');
-  if (compEl) {
+  if (compEl && !tg.classList.contains('boxfill')) {
     const c = compById(compEl.dataset.id);
     if (!c) return;
     sel = { kind: 'comp', id: c.id };
     // Bring to front.
     circuit.comps.splice(circuit.comps.indexOf(c), 1);
     circuit.comps.push(c);
-    const r = getRt(c), layer = layerFor(c);
-    if (r.el && r.el !== layer.lastChild) layer.appendChild(r.el);
+    const r = getRt(c), layer = r.el?.parentNode;
+    if (layer && r.el !== layer.lastChild) layer.appendChild(r.el);
 
     const act = tg.closest('[data-act]');
     if (act) {
@@ -685,7 +753,7 @@ board.addEventListener('pointerdown', e => {
       drag = { kind: 'act', c, data };
     } else {
       // Moving a box carries everything inside it. Grabbing a name (to rename it) is never a tap.
-      const carry = c.type === 'box' ? boxMembers(c).map(compById).filter(Boolean) : [];
+      const carry = isContainer(c) ? boxMembers(c).map(compById).filter(Boolean) : [];
       drag = { kind: 'move', c, carry, offx: w.x - c.x, offy: w.y - c.y, sx: e.clientX, sy: e.clientY, moved: false, noTap: !!tg.closest('[data-rename]'), nameEl: tg.closest('[data-rename]') };
     }
     capture(e);
@@ -767,6 +835,7 @@ function nameTapped(c, el) {
 
 function editName(c, el) {
   if (el.dataset.plug) return editPlugName(c, el);
+  if (c.type === 'note') return editNote(c, el);
   const T = TYPES[c.type], isLabel = c.type === 'label';
   const stage = document.querySelector('.stage').getBoundingClientRect(), r = el.getBoundingClientRect();
   const input = document.createElement('input');
@@ -793,6 +862,34 @@ function editName(c, el) {
     else if (e.key === 'Escape') finish(false);
   });
   input.addEventListener('blur', () => finish(true));
+}
+
+// Write on a note: a multi-line box over it. Enter is a new line; Ctrl/⌘+Enter or clicking away
+// saves; Escape cancels.
+function editNote(c, el) {
+  const stage = document.querySelector('.stage'), sr = stage.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const area = document.createElement('textarea');
+  area.className = 'note-edit';
+  area.value = c.state.text;
+  area.style.left = `${r.left - sr.left}px`;
+  area.style.top = `${r.top - sr.top}px`;
+  area.style.width = `${Math.max(260, r.width)}px`;
+  area.style.height = `${Math.max(140, r.height + 40)}px`;
+  stage.appendChild(area);
+  area.focus();
+  let finished = false;
+  const finish = keep => {
+    if (finished) return;
+    finished = true;
+    const v = area.value.replace(/\s+$/, '');
+    area.remove();
+    if (keep && v.trim()) c.state.text = v;
+  };
+  area.addEventListener('keydown', e => {
+    if (e.key === 'Escape') finish(false);
+    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) finish(true);
+  });
+  area.addEventListener('blur', () => finish(true));
 }
 
 // Name one of a box's plugs. An empty name goes back to the guess.
@@ -830,7 +927,18 @@ const KEYMAP = { '-': '−', '*': '×', 'x': '×', 'X': '×', '/': '÷', 'Enter'
 
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.target.closest?.('input, textarea')) return;   // typing a name, not driving the circuit
+  if (e.target.closest?.('input, textarea, select')) return;   // typing a name, not driving the circuit
+  // Choosing the key for a Keyboard Key part: the next key pressed is its key (Escape cancels).
+  if (choosingKeyFor) {
+    const c = compById(choosingKeyFor);
+    if (c && e.key !== 'Escape') { c.state.code = e.code; c.state.label = keyLabel(e); }
+    choosingKeyFor = null;
+    e.preventDefault();
+    return;
+  }
+  heldKeys.add(e.code);
+  // A key used by a Keyboard Key part only does that job (so Backspace or a digit won't do anything else).
+  if (keyInUse(e.code)) { e.preventDefault(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel) {
     if (sel.kind === 'comp') { const c = compById(sel.id); if (c) deleteComp(c); } else removeWire(sel.id);
     sel = null;
@@ -860,6 +968,7 @@ function buildPalette() {
       const T = TYPES[type];
       const item = document.createElement('div');
       item.className = 'pal-item';
+      item.dataset.type = type;
       // Outputs have dark bodies on the board, so their palette tiles use the group colour.
       item.style.setProperty('--c', cat.id === 'outputs' ? cat.color : T.color);
       item.title = T.desc;
@@ -954,6 +1063,125 @@ const FULL_ADDER = {
   ].map(([fc, fp, tc, tp]) => ({ from: { c: fc, p: fp }, to: { c: tc, p: tp } })),
 };
 
+// Random Wait: a pulse on start comes out of "time's up" a random 1 to 6 seconds later.
+// The Random chip picks the number of seconds and feeds the Delay chip's secs plug.
+const RANDOM_WAIT = {
+  name: 'Random Wait', w: 420, h: 230,
+  plugNames: { L0: 'start', R0: "time's up" },
+  members: [
+    { id: 'r', type: 'random', dx: 60, dy: 50, state: { value: 1, prev: false } },
+    { id: 'd', type: 'delay', dx: 250, dy: 90, state: {} },
+  ],
+  wires: [
+    ['@box', 'L0i', 'r', 'roll'], ['@box', 'L0i', 'd', 'in'],
+    ['r', 'out', 'd', 'secs'],
+    ['d', 'out', '@box', 'R0i'],
+  ].map(([fc, fp, tc, tp]) => ({ from: { c: fc, p: fp }, to: { c: tc, p: tp } })),
+};
+
+// The 4-bit computer, shared by the computer examples. Returns its parts for adding extras.
+function buildComputer(b, program = 'countdown') {
+  const clock = b.add('clock', 20, 40), run = b.add('onoff', 20, 140), tick = b.add('and', 170, 80);
+  clock.name = 'Clock'; run.name = 'RUN'; tick.name = 'Tick';
+  const bat = b.add('battery', 20, 560), reset = b.add('button', 130, 552);
+  reset.name = 'RESET';
+  const pc = b.add('pc', 330, 330), card = b.add('program', 520, 260);
+  const cu = b.add('box', 820, 40);
+  fillBox(cu, CONTROL_UNIT);
+  const alu = b.add('alu', 820, 330), pick = b.add('picker', 990, 333);
+  const regA = b.add('register', 1160, 352), regOut = b.add('register', 1160, 520), screen = b.add('lcd', 1350, 519);
+  const halted = b.add('bulb', 1060, 198);
+  regA.name = 'Register A'; regOut.name = 'Output'; screen.name = 'Screen'; halted.name = 'Halted'; halted.state.color = 1;
+  updateBoxes();   // work out the Control Unit's plugs before wiring to them
+
+  // The clock only ticks while RUN is on.
+  b.wire(clock, 'out', tick, 'a'); b.wire(run, 'out', tick, 'b');
+  b.wire(tick, 'out', cu, 'L0');
+  // Fetch: the counter picks a line, the card gives its instruction.
+  b.wire(pc, 'out', card, 'address');
+  b.wire(card, 'op', cu, 'L1');
+  b.wire(regA, 'zero', cu, 'L2');
+  // Execute: the Control Unit's outputs drive everything else.
+  b.wire(cu, 'R0', regA, 'store');
+  b.wire(cu, 'R1', pick, 'pick');
+  b.wire(cu, 'R2', alu, 'sub');
+  b.wire(cu, 'R3', regOut, 'store');
+  b.wire(cu, 'R4', pc, 'step');
+  b.wire(cu, 'R5', pc, 'jump');
+  b.wire(cu, 'R6', halted, 'in');
+  // The datapath: register A and the card's number go through the ALU (or straight through
+  // for LOAD) and back into register A. OUT copies register A to the output register.
+  b.wire(regA, 'out', alu, 'a');
+  b.wire(card, 'value', alu, 'b');
+  b.wire(alu, 'out', pick, 'a');
+  b.wire(card, 'value', pick, 'b');
+  b.wire(pick, 'out', regA, 'in');
+  b.wire(card, 'value', pc, 'to');
+  b.wire(regA, 'out', regOut, 'in');
+  b.wire(regOut, 'out', screen, 'in');
+  // RESET: back to line 0 with empty registers.
+  b.wire(bat, 'out', reset, 'in');
+  b.wire(reset, 'out', pc, 'reset');
+  b.wire(reset, 'out', regA, 'clear');
+  b.wire(reset, 'out', regOut, 'clear');
+  cu.state.closed = true;
+  card.state.rows = programRows(program);
+  clock.state.speed = 1;
+  return { clock, card, regOut, screen };
+}
+
+// A standard kit robot: a chassis with its wheels, and a battery pack, motor driver and two motors
+// in the electronics bay, all wired up (driver A = left motor, B = right motor). `sensors` lists
+// [part type, mounting spot] pairs; each sensor gets power from the battery pack's logic plug.
+function buildKitRobot(b, { x, y, kind = 'chassis2', name, sensors = [], swapRight = false }) {
+  const ch = b.add(kind, x, y);
+  ch.name = name;
+  const zoneNamed = n => CHASSIS_ZONES[kind].find(z => z.name === n);
+  const mount = (type, spot) => {
+    const z = zoneNamed(spot), T = TYPES[type];
+    return b.add(type, x + (z.x0 + z.x1) / 2 - T.w / 2, y + (z.y0 + z.y1) / 2 - T.h / 2 - 6);
+  };
+  const battery = b.add('kitBattery', x + 30, y + 480), driver = b.add('driver', x + 170, y + 466);
+  const motorL = b.add('motor', x + 350, y + 466), motorR = b.add('motor', x + 350, y + 568);
+  motorL.name = 'Left motor'; motorR.name = 'Right motor';
+  const wheelSpots = kind === 'chassis4' ? [['wheelFL', motorL], ['wheelBL', motorL], ['wheelFR', motorR], ['wheelBR', motorR]] : [['wheelL', motorL], ['wheelR', motorR]];
+  const wheels = wheelSpots.map(([spot, motor]) => { const w = mount('wheel', spot); b.wire(motor, 'shaft', w, 'shaft'); return w; });
+  b.wire(battery, 'motor', driver, 'power');
+  b.wire(driver, 'aP', motorL, 'p'); b.wire(driver, 'aN', motorL, 'n');
+  // swapRight wires the right motor the wrong way round (for the "wired backwards" puzzle).
+  b.wire(driver, 'bP', motorR, swapRight ? 'n' : 'p'); b.wire(driver, 'bN', motorR, swapRight ? 'p' : 'n');
+  const parts = {};
+  for (const [type, spot] of sensors) {
+    const sensor = mount(type, spot);
+    parts[spot] = sensor;
+    b.wire(battery, 'logic', sensor, type === 'kitBump' ? 'in' : 'power');
+  }
+  for (const c of [battery, driver, motorL, motorR, ...wheels, ...Object.values(parts)]) settleIntoBox(c);
+  return { chassis: ch, battery, driver, motorL, motorR, wheels, sensors: parts };
+}
+
+// A kit car: a car chassis with four wheels, a battery pack, motor driver and one motor (driver A)
+// turning both back wheels, and a steering servo joined to both front wheels.
+function buildKitCar(b, { x, y, name }) {
+  const ch = b.add('chassisCar', x, y);
+  ch.name = name;
+  const zoneNamed = n => CHASSIS_ZONES.chassisCar.find(z => z.name === n);
+  const mount = (type, spot) => {
+    const z = zoneNamed(spot), T = TYPES[type];
+    return b.add(type, x + (z.x0 + z.x1) / 2 - T.w / 2, y + (z.y0 + z.y1) / 2 - T.h / 2 - 6);
+  };
+  const battery = b.add('kitBattery', x + 30, y + 480), driver = b.add('driver', x + 170, y + 466), motor = b.add('motor', x + 350, y + 500);
+  motor.name = 'Drive motor';
+  const fl = mount('wheel', 'wheelFL'), fr = mount('wheel', 'wheelFR'), bl = mount('wheel', 'wheelBL'), br = mount('wheel', 'wheelBR');
+  const servo = mount('servo', 'steer');
+  b.wire(battery, 'motor', driver, 'power');
+  b.wire(driver, 'aP', motor, 'p'); b.wire(driver, 'aN', motor, 'n');
+  b.wire(motor, 'shaft', bl, 'shaft'); b.wire(motor, 'shaft', br, 'shaft');
+  b.wire(servo, 'link', fl, 'steer'); b.wire(servo, 'link', fr, 'steer');
+  for (const c of [battery, driver, motor, fl, fr, bl, br, servo]) settleIntoBox(c);
+  return { chassis: ch, battery, driver, motor, servo, wheels: { fl, fr, bl, br } };
+}
+
 const EXAMPLES = {
   doorbell: {
     icon: '🔔', name: 'Doorbell', blurb: 'Press the button, hear the bell.',
@@ -1044,11 +1272,12 @@ const EXAMPLES = {
   },
   reaction: {
     icon: '⚡', name: 'Reaction timer', blurb: 'Wait for GO, then hit stop as fast as you can!',
-    tip: 'Press START and wait. After a random 1 to 6 seconds the green light says GO and the stopwatch starts. Hit STOP as fast as you can!',
+    tip: 'Press START and wait. After a random 1 to 6 seconds the green light says GO and the stopwatch starts. Hit STOP as fast as you can! The Random Wait box hides how the wait is made: open it (+) to see inside.',
     build(b) {
       const bat = b.add('battery', 20, 210);
       const startBtn = b.add('button', 150, 120), stopBtn = b.add('button', 150, 330);
-      const rnd = b.add('random', 280, 30), dly = b.add('delay', 450, 90);
+      const wait = b.add('box', 340, 72);
+      fillBox(wait, RANDOM_WAIT);
       const tog = b.add('toggle', 620, 40), go = b.add('bulb', 790, 46);
       const sw = b.add('stopwatch', 620, 230), lcd = b.add('lcd', 800, 250);
       go.state.color = 2;
@@ -1057,19 +1286,19 @@ const EXAMPLES = {
       go.name = 'GO!';
       b.wire(bat, 'out', startBtn, 'in');
       b.wire(bat, 'out', stopBtn, 'in');
-      // START: pick a random wait, send a pulse through the delay, clear the GO light and the stopwatch.
-      b.wire(startBtn, 'out', rnd, 'roll');
-      b.wire(rnd, 'out', dly, 'secs');
-      b.wire(startBtn, 'out', dly, 'in');
+      updateBoxes();   // work out the box's plugs before wiring to them
+      // START: begin a random wait, and clear the GO light and the stopwatch.
+      b.wire(startBtn, 'out', wait, 'L0');
       b.wire(startBtn, 'out', tog, 'clr');
       b.wire(startBtn, 'out', sw, 'reset');
-      // The pulse comes out later: GO light on, stopwatch starts.
-      b.wire(dly, 'out', tog, 'set');
-      b.wire(dly, 'out', sw, 'start');
+      // When the wait is over: GO light on, stopwatch starts.
+      b.wire(wait, 'R0', tog, 'set');
+      b.wire(wait, 'R0', sw, 'start');
       b.wire(tog, 'out', go, 'in');
       // STOP freezes the stopwatch.
       b.wire(stopBtn, 'out', sw, 'stop');
       b.wire(sw, 'out', lcd, 'in');
+      wait.state.closed = true;
     },
   },
   andLight: {
@@ -1178,6 +1407,182 @@ const EXAMPLES = {
       b.wire(add, 'out', lcd, 'in');
     },
   },
+  computer: {
+    icon: '🖥️', name: '4-bit computer', blurb: 'A real (tiny) computer that runs your own programs.',
+    tip: 'Flip RUN to start. Each tick, the Program Counter points at a line of the Program Card, the Control Unit decides what that instruction means, and the register, ALU and screen do it. Tap the card to write your own program. Tap the clock to change speed, and press RESET to start again.',
+    build(b) {
+      buildComputer(b);
+    },
+  },
+  lightshow: {
+    icon: '🌈', name: 'Computer light show', blurb: 'Program a computer to make light patterns.',
+    tip: 'Flip RUN to start the light show. Every number the computer OUTputs is split into bits, one for each light. Tap the card to load other light shows, or design your own pattern.',
+    build(b) {
+      const { clock, regOut } = buildComputer(b, 'bounce');
+      clock.state.speed = 2;
+      const bits = b.add('num2bits', 1350, 640);
+      b.wire(regOut, 'out', bits, 'in');
+      [1, 2, 4, 8].forEach((v, k) => {
+        const bulb = b.add('bulb', 1570, 620 + k * 115);   // a column, so each wire runs straight to its bulb
+        bulb.state.color = [1, 0, 2, 3][k];
+        bulb.name = 'Light ' + v;
+        b.wire(bits, 'b' + v, bulb, 'in');
+      });
+    },
+  },
+  robotDrive: {
+    icon: '🤖', name: 'Drive a robot', blurb: 'Steer a robot round the Arena with four switches.',
+    tip: 'Flip the switches to drive the robot in the Arena on the right. Both forward switches: straight ahead. One forward and one back: spin on the spot. Can you reach the chequered flag?',
+    build(b) {
+      const names = ['Left forward', 'Left back', 'Right forward', 'Right back'], plugs = ['lf', 'lb', 'rf', 'rb'];
+      const bot = b.add('bot', 330, 110);
+      bot.name = 'Robbie';
+      names.forEach((n, k) => {
+        const sw = b.add('onoff', 60, 40 + k * 80);
+        sw.name = n;
+        b.wire(sw, 'out', bot, plugs[k]);
+      });
+      circuit.arena = { track: 'room' };
+    },
+  },
+  lineFollower: {
+    icon: '〰️', name: 'Line follower (kit robot)', blurb: 'Build a robot that follows a dark line all by itself.',
+    tip: 'Flip GO. Two line sensors are mounted under the robot. When one sees the line, its NOT gate tells the motor driver to stop that side\'s motor, so the robot turns back onto the line.',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Liner', sensors: [['kitLine', 'underL'], ['kitLine', 'underR']] });
+      const go = b.add('onoff', 30, 300), notL = b.add('not', 30, 420), notR = b.add('not', 30, 520);
+      const andL = b.add('and', 170, 470), andR = b.add('and', 170, 600);
+      go.name = 'GO'; notL.name = 'NOT left'; notR.name = 'NOT right'; andL.name = 'left motor'; andR.name = 'right motor';
+      b.wire(r.sensors.underL, 'out', notL, 'a'); b.wire(r.sensors.underR, 'out', notR, 'a');
+      b.wire(notL, 'out', andL, 'a'); b.wire(go, 'out', andL, 'b');
+      b.wire(notR, 'out', andR, 'a'); b.wire(go, 'out', andR, 'b');
+      b.wire(andL, 'out', r.driver, 'fwdA'); b.wire(andR, 'out', r.driver, 'fwdB');
+      circuit.arena = { track: 'lineloop' };
+    },
+  },
+  explorer: {
+    icon: '🧭', name: 'Bump-and-turn explorer (kit robot)', blurb: 'Build a robot that turns away whenever it bumps into a wall.',
+    tip: 'Flip GO. Two bump switches are mounted on the front corners. When either is pressed, the timer runs for a second: the left motor goes backwards, so the robot spins away from the wall.',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Explorer', sensors: [['kitBump', 'frontL'], ['kitBump', 'frontR']] });
+      const go = b.add('onoff', 30, 100), either = b.add('or', 30, 230), timer = b.add('timer', 30, 340), dial = b.add('dial', 30, 470);
+      const notT = b.add('not', 170, 560), drive = b.add('and', 170, 640);
+      go.name = 'GO'; either.name = 'either bumper'; timer.name = 'turn timer'; dial.name = 'turn time'; drive.name = 'left forward';
+      dial.state.value = 1;
+      b.wire(r.sensors.frontL, 'out', either, 'a'); b.wire(r.sensors.frontR, 'out', either, 'b');
+      b.wire(either, 'out', timer, 'start'); b.wire(dial, 'out', timer, 'secs');
+      b.wire(timer, 'out', notT, 'a');
+      b.wire(go, 'out', drive, 'a'); b.wire(notT, 'out', drive, 'b');
+      b.wire(drive, 'out', r.driver, 'fwdA'); b.wire(timer, 'out', r.driver, 'backA');
+      b.wire(go, 'out', r.driver, 'fwdB');
+      circuit.arena = { track: 'room' };
+    },
+  },
+  mazeSolver: {
+    icon: '🌀', name: 'Maze solver (kit robot)', blurb: 'Build a robot that finds its way through a maze by keeping a wall on its right.',
+    tip: 'Flip GO. One distance sensor looks ahead and one looks right. A wall ahead: spin left. No wall close on the right: turn right. Otherwise drive straight. That rule gets it through the maze!',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Mazey', sensors: [['kitDist', 'front'], ['kitDist', 'sideR']] });
+      const go = b.add('onoff', 30, 40), dial = b.add('dial', 30, 140);
+      dial.name = 'too close'; dial.state.value = 1; go.name = 'GO';
+      const ahead = b.add('compare', 960, 120), right = b.add('compare', 960, 340);
+      ahead.name = 'wall ahead?'; right.name = 'wall on right?';
+      const notAhead = b.add('not', 30, 300), aheadOrWall = b.add('or', 30, 400);
+      notAhead.name = 'NOT ahead'; aheadOrWall.name = 'ahead OR wall R';
+      const goL = b.add('and', 170, 500), goB = b.add('and', 170, 590), goR = b.add('and', 170, 680);
+      goL.name = 'left forward'; goB.name = 'left back'; goR.name = 'right forward';
+      b.wire(r.sensors.front, 'out', ahead, 'a'); b.wire(dial, 'out', ahead, 'b');
+      b.wire(r.sensors.sideR, 'out', right, 'a'); b.wire(dial, 'out', right, 'b');
+      b.wire(ahead, 'lt', notAhead, 'a');
+      b.wire(ahead, 'lt', aheadOrWall, 'a'); b.wire(right, 'lt', aheadOrWall, 'b');
+      b.wire(go, 'out', goL, 'a'); b.wire(notAhead, 'out', goL, 'b');
+      b.wire(go, 'out', goB, 'a'); b.wire(ahead, 'lt', goB, 'b');
+      b.wire(go, 'out', goR, 'a'); b.wire(aheadOrWall, 'out', goR, 'b');
+      b.wire(goL, 'out', r.driver, 'fwdA'); b.wire(goB, 'out', r.driver, 'backA'); b.wire(goR, 'out', r.driver, 'fwdB');
+      circuit.arena = { track: 'maze' };
+    },
+  },
+  moth: {
+    icon: '🦋', name: 'Moth robot (kit robot)', blurb: 'Build a robot that hunts for the lamp and drives towards it.',
+    tip: 'Flip GO. A light sensor is mounted on the front. The left motor always runs; the right motor only runs while the sensor sees the lamp. So it circles round looking, then heads straight for the light.',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Moth', sensors: [['kitLight', 'front']] });
+      const go = b.add('onoff', 30, 400), see = b.add('and', 960, 100);
+      go.name = 'GO'; see.name = 'sees the lamp';
+      b.wire(go, 'out', r.driver, 'fwdA');
+      b.wire(go, 'out', see, 'a'); b.wire(r.sensors.front, 'out', see, 'b');
+      b.wire(see, 'out', r.driver, 'fwdB');
+      circuit.arena = { track: 'lamp' };
+    },
+  },
+  kitDrive: {
+    icon: '🔧', name: 'Your first kit robot', blurb: 'See how a robot\'s battery, motor driver, motors and wheels fit together.',
+    tip: 'Flip the switches to drive. The switches tell the motor driver what to do; it sends the battery\'s power (red wires) to the motors, and the motors turn the wheels through their axles (grey).',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Kit' });
+      [['A forward', 'fwdA'], ['A back', 'backA'], ['B forward', 'fwdB'], ['B back', 'backB']].forEach(([n, plug], k) => {
+        const sw = b.add('onoff', 40, 380 + k * 80);
+        sw.name = n;
+        b.wire(sw, 'out', r.driver, plug);
+      });
+      circuit.arena = { track: 'room' };
+    },
+  },
+  keyDrive: {
+    icon: '⌨️', name: 'Keyboard driving (kit robot)', blurb: 'Drive a kit robot with keys on your keyboard.',
+    tip: 'Hold F and J together to drive forwards. F alone turns right, J alone turns left. D and K go backwards. Tap a keycap on the board to change which key it uses.',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Keybot' });
+      [['F', 'KeyF', 'fwdA', 'left forward'], ['D', 'KeyD', 'backA', 'left back'], ['J', 'KeyJ', 'fwdB', 'right forward'], ['K', 'KeyK', 'backB', 'right back']].forEach(([label, code, plug, name], k) => {
+        const key = b.add('key', 40, 340 + k * 90);
+        key.state.code = code; key.state.label = label; key.name = name;
+        b.wire(key, 'out', r.driver, plug);
+      });
+      circuit.arena = { track: 'room' };
+    },
+  },
+  kitCar: {
+    icon: '🚗', name: 'Kit car', blurb: 'A car built from parts: driven back wheels and steered front wheels.',
+    tip: 'Hold ↑ to drive and ← → to steer (↓ reverses). One motor turns both back wheels; a steering servo turns the front wheels. The dial sets the speed. Can you get round the racetrack?',
+    build(b) {
+      const car = buildKitCar(b, { x: 300, y: 40, name: 'Racer' });
+      [['↑', 'ArrowUp', car.driver, 'fwdA', 'drive'], ['↓', 'ArrowDown', car.driver, 'backA', 'reverse'],
+        ['←', 'ArrowLeft', car.servo, 'left', 'steer left'], ['→', 'ArrowRight', car.servo, 'right', 'steer right']].forEach(([label, code, to, plug, name], k) => {
+        const key = b.add('key', 40, 300 + k * 90);
+        key.state.code = code; key.state.label = label; key.name = name;
+        b.wire(key, 'out', to, plug);
+      });
+      const speed = b.add('dial', 40, 680);
+      speed.name = 'speed'; speed.state.value = 6;
+      b.wire(speed, 'out', car.driver, 'speedA');
+      circuit.arena = { track: 'racetrack' };
+    },
+  },
+  kitBackwards: {
+    icon: '🔀', name: 'Puzzle: wired backwards!', blurb: 'This robot should drive straight, but it spins. Can you fix it?',
+    tip: 'Flip GO: both motors are told to go forwards, but the robot spins round! Somebody made a wiring mistake. Find it and fix it so the robot drives straight. (Hint: look closely at the red power wires.)',
+    build(b) {
+      const r = buildKitRobot(b, { x: 300, y: 40, name: 'Oops', swapRight: true });
+      const go = b.add('onoff', 40, 480);
+      go.name = 'GO';
+      b.wire(go, 'out', r.driver, 'fwdA'); b.wire(go, 'out', r.driver, 'fwdB');
+      circuit.arena = { track: 'open' };
+    },
+  },
+  carDrive: {
+    icon: '🚗', name: 'Drive a car', blurb: 'Steer a car round the racetrack.',
+    tip: 'Flip GO to drive, and use the steering switches to turn. A car can\'t spin on the spot like the two-wheel robot: it has to drive round corners. Get round the racetrack to the flag!',
+    build(b) {
+      const car = b.add('car', 330, 100);
+      car.name = 'Zoom';
+      [['GO', 'go'], ['Reverse', 'rev'], ['Steer left', 'left'], ['Steer right', 'right']].forEach(([n, plug], k) => {
+        const sw = b.add('onoff', 60, 40 + k * 80);
+        sw.name = n;
+        b.wire(sw, 'out', car, plug);
+      });
+      circuit.arena = { track: 'racetrack' };
+    },
+  },
   calculator: {
     icon: '🧮', name: 'Calculator', blurb: 'A real calculator, with a memory.',
     tip: 'Type 5 + 5 =. Turn the selector to 1 and press the red button to SAVE. Then type 6 +, turn the selector to 2 and press to LOAD, then =. Selector 3 CLEARS.',
@@ -1201,8 +1606,187 @@ const EXAMPLES = {
   },
 };
 
+/* ---------- help notes ---------- */
+
+// Sticky notes added below each example: [icon, title, ...lines].
+const HELP = {
+  doorbell: [
+    ['❓', 'How it works', 'The battery pushes power along the wire.', 'The push button only lets it through', 'while you hold it down. When power', 'reaches the buzzer, it beeps!'],
+    ['💡', 'Try this', 'Add a light bulb too: one wire can', 'go to lots of places at once.'],
+  ],
+  nightLight: [
+    ['❓', 'How it works', 'The light sensor is ON when it\'s light.', 'The NOT gate flips it: ON becomes OFF.', 'So the bulb is ON only when it\'s dark.'],
+    ['💡', 'Try this', 'Take the NOT gate out and wire the', 'sensor straight to the bulb.', 'What happens now?'],
+  ],
+  lamp: [
+    ['❓', 'How it works', 'A push button is only ON while you press it.', 'The toggle chip remembers ON or OFF, and', 'each press on its flip plug swaps it over.'],
+    ['💡', 'Try this', 'Wire a second button to the toggle\'s', 'off plug to make an OFF button.'],
+  ],
+  hallway: [
+    ['❓', 'How it works', 'The timer chip turns its output ON when', 'start is ON, and keeps it on for 5 more', 'seconds after you let go.'],
+    ['💡', 'Try this', 'Plug a Number Dial into secs to choose', 'how long the light stays on.'],
+  ],
+  traffic: [
+    ['❓', 'How it works', 'The ticker sends a tick every few seconds.', 'Each tick moves the sequencer on one step,', 'so a different light comes on each time.'],
+    ['💡', 'Try this', 'Turn the dial to speed it up or slow it down.', 'A 4-Step Sequencer makes a longer pattern.'],
+  ],
+  dice: [
+    ['❓', 'How it works', 'Pressing the button turns the random chip\'s', 'go plug ON, so it picks a number from 1 to 6.', 'The dice screen shows it as dots.'],
+    ['💡', 'Try this', 'Plug Number Dials into from and to', 'to roll different numbers.'],
+  ],
+  alarm: [
+    ['❓', 'How it works', 'Opening the door turns the toggle chip ON.', 'It stays ON even when the door closes,', 'until the red button turns it OFF.'],
+    ['ℹ️', 'Why a toggle chip?', 'The door sensor is only ON while the door', 'is open. The toggle remembers that it was', 'opened, so a burglar can\'t just close it again.'],
+  ],
+  safe: [
+    ['❓', 'How it works', 'The keypad sends each key down the green', 'wire. The code lock chip watches for the', 'secret code and turns its open plug ON.'],
+    ['💡', 'Try this', 'Plug a Number Dial into code to choose', 'your own secret code.'],
+  ],
+  reaction: [
+    ['❓', 'How to play', 'Press START and wait for the green GO light,', 'then press STOP as fast as you can.', 'The screen shows your time in seconds.'],
+    ['👉', 'The Random Wait box', 'Inside, a random chip picks 1 to 6 seconds', 'and a delay chip waits that long.', 'Tap + on the box to look inside.'],
+    ['ℹ️', 'The stopwatch', 'GO starts it counting and STOP freezes it.', 'START sets it back to 0 for the next go.'],
+  ],
+  andLight: [
+    ['❓', 'How it works', 'The AND gate is ON only when', 'BOTH of its inputs are ON.'],
+    ['💡', 'Try this', 'Swap the AND gate for an OR or XOR gate.', 'Which switches light the bulb now?'],
+  ],
+  stairs: [
+    ['❓', 'How it works', 'An XOR gate is ON when its two inputs are', 'DIFFERENT. Flip either switch and they change', 'from the same to different, or back again.'],
+    ['ℹ️', 'Real staircases', 'Houses wire stair lights like this, so you', 'can switch them from upstairs or downstairs.'],
+  ],
+  voting: [
+    ['❓', 'How it works', 'Each AND gate checks one pair of voters.', 'The OR gates light the bulb if ANY pair', 'both voted yes, so two out of three wins.'],
+    ['💡', 'Try this', 'Can you make it need all three votes?', '(Hint: you only need AND gates.)'],
+  ],
+  switchCode: [
+    ['❓', 'How it works', 'A switch that goes through a NOT gate must be', 'OFF to help. The AND gates need every switch', 'to be right before the bulb lights.'],
+    ['💡', 'Try this', 'Move the NOT gates to other switches', 'to make your own secret code.'],
+  ],
+  counter: [
+    ['❓', 'How it works', 'Each blink adds one to the counter.', 'Number → Bits splits the count into bits', 'worth 1, 2, 4 and 8, one for each bulb.'],
+    ['ℹ️', 'Counting in binary', 'Add up the numbers of the bulbs that are lit:', '1 and 4 lit means 1 + 4 = 5.', 'That\'s how computers count.'],
+  ],
+  adder: [
+    ['❓', 'How it works', 'The adder chip adds the numbers on its', 'two plugs and sends out the answer.'],
+    ['💡', 'Want to see inside?', 'The 4-bit adder example builds an adder', 'out of nothing but logic gates.'],
+  ],
+  adder4: [
+    ['❓', 'How it works', 'Each number is split into 4 bits.', 'Each Full Adder adds one pair of bits and', 'passes any carry down to the next one.'],
+    ['ℹ️', 'Like column sums', 'When you add on paper, a column that gets', 'too big carries 1 to the next column.', 'Full Adders do the same thing with bits.'],
+    ['👉', 'Inside a Full Adder', 'sum = a XOR b XOR carry in', 'carry out = (a AND b) OR', '        ((a XOR b) AND carry in)', 'Tap + on a Full Adder to see its 5 gates.'],
+    ['ℹ️', 'The +16 light', 'Answers bigger than 15 don\'t fit in 4 bits.', 'The last carry lights +16 instead.'],
+  ],
+  computer: [
+    ['❓', 'How a computer works', 'Every tick it does the same 3 things:', '1. FETCH: get the next instruction', '2. DECODE: work out what it means', '3. EXECUTE: do it', 'Then it starts again with the next line.'],
+    ['ℹ️', 'What the instructions mean', '0 HALT: stop', '1 LOAD n: put n in Register A', '2 ADD n: add n to Register A', '3 SUB n: take n away from Register A',
+      '4 OUT: show Register A on the screen', '5 JUMP n: go to line n', '6 JUMP IF 0 n: go to line n if Register A is 0', '7 NOTHING: do nothing',
+      'Numbers go from 0 to 15, and 15 + 1 wraps round to 0.'],
+    ['👉', 'Clock and RUN', 'The clock ticks only while RUN is on.', 'Tap the clock to change its speed.', 'RESET goes back to line 0.'],
+    ['👉', 'Program Counter (fetch)', 'Keeps track of which line to run.', 'At the end of each tick it moves on a line,', 'or jumps to a different one.'],
+    ['👉', 'Program Card', 'The program: 16 lines of instructions.', 'Tap it to write your own program,', 'or load a ready-made one.'],
+    ['👉', 'Control Unit (decode)', 'The boss. It works out what each instruction', 'means and turns on the right wires: store,', 'subtract, step, jump. Tap + to see its gates.'],
+    ['👉', 'Register A, ALU and Picker (execute)', 'Register A holds the number being worked on.', 'The ALU adds or subtracts. The picker chooses', 'the ALU\'s answer, or the card\'s number for LOAD.'],
+    ['💡', 'Try this', 'Write a program that counts up in 2s.', '(Hint: LOAD, OUT, ADD and JUMP.)'],
+  ],
+  lightshow: [
+    ['❓', 'How it works', 'This is the 4-bit computer with lights added.', 'Every number it OUTputs goes to the screen', 'and is split into bits: one light for each.'],
+    ['ℹ️', 'Numbers as lights', 'Light 1 = 1, Light 2 = 2, Light 4 = 4, Light 8 = 8.', 'OUT 5 lights 1 and 4, because 1 + 4 = 5.', 'OUT 15 lights them all, OUT 0 turns them all off.'],
+    ['👉', 'The bouncing light', 'LOAD 1, OUT, LOAD 2, OUT, LOAD 4, OUT ...', 'Each LOAD picks which light, each OUT shows it.', 'JUMP 0 at the end starts it all again.'],
+    ['💡', 'Try this', 'Tap the card and load another light show,', 'or design your own pattern. Can you make', 'two lights meet in the middle? (9, then 6)'],
+  ],
+  robotDrive: [
+    ['❓', 'How it works', 'The robot has two wheels. Each wheel has', 'a forward plug and a back plug.', 'Turn a plug ON and that wheel turns.'],
+    ['ℹ️', 'Steering with two wheels', 'Both wheels forward: drive straight.', 'Only the left wheel: turn right.', 'Left forward + right back: spin on the spot.'],
+    ['💡', 'Try this', 'Drive to the chequered flag without', 'touching a wall. Touching one makes', 'the robot\'s outline flash red.'],
+  ],
+  lineFollower: [
+    ['❓', 'How it works', 'Two line sensors are mounted under the robot, one each', 'side of the line. On a straight line neither sees', 'it, so both motors run and the robot goes straight.'],
+    ['👉', 'Staying on the line', 'When the line bends left, the left sensor sees it.', 'Its NOT gate turns the left motor OFF, so the', 'robot turns left, back onto the line.'],
+    ['ℹ️', 'Inside the robot', 'Battery pack → motor driver (red power wires)', '→ motors → wheels (grey axles). The gates only', 'tell the motor driver what to do.'],
+    ['💡', 'Try this', 'Swap which motor each NOT gate controls.', 'Or move a line sensor to another spot!'],
+  ],
+  explorer: [
+    ['❓', 'How it works', 'Two bump switches are mounted on the front corners.', 'When either one is pressed, the OR gate starts the', 'turn timer.'],
+    ['👉', 'Turning away', 'While the timer runs, the left motor goes backwards', 'and the right motor forwards, so the robot spins', 'away from the wall.'],
+    ['💡', 'Try this', 'Move a bump switch to the back. What changes?', 'Can you make it spin right instead of left?'],
+  ],
+  mazeSolver: [
+    ['❓', 'How it works', 'The robot keeps a wall on its right, like', 'running your right hand along the wall.', 'In a maze like this, that always finds the way out.'],
+    ['👉', 'The sensors', 'One distance sensor is mounted on the front,', 'one on the right side. Each Compare chip turns', 'ON when its wall is closer than the dial says.'],
+    ['👉', 'The rule', 'Wall ahead: spin left (that always comes first).', 'No wall on the right: turn right.', 'Otherwise: drive straight.'],
+    ['💡', 'Try this', 'Change the dial. Can you build a left-hand', 'wall follower? (Move the side sensor!)'],
+  ],
+  moth: [
+    ['❓', 'How it works', 'The left motor always runs. The right motor only', 'runs when the light sensor on the front sees the', 'lamp, so it circles until it spots it, then goes.'],
+    ['💡', 'Try this', 'Mount the light sensor on the side instead.', 'What does the moth do now?'],
+  ],
+  carDrive: [
+    ['❓', 'How it works', 'GO turns the wheels, Reverse goes backwards.', 'The steering switches turn the front wheels,', 'so the car drives round in a curve.'],
+    ['ℹ️', 'Cars and robots', 'A two-wheel robot can spin on the spot.', 'A car can\'t: it needs room to turn,', 'just like a real car.'],
+    ['💡', 'Try this', 'Can you get round the whole racetrack', 'without touching a wall?'],
+  ],
+  kitDrive: [
+    ['❓', 'How a robot is built', 'Battery pack: the power.', 'Motor driver: switches power to the motors,', 'when the switches (or gates) tell it to.', 'Motors: spin. Axles: turn the wheels.'],
+    ['ℹ️', 'Steering', 'A forward + B forward: straight ahead.', 'A forward only: turn right.', 'A forward + B back: spin on the spot.'],
+    ['💡', 'Try this', 'Pull out the red wire from the battery pack.', 'What happens? Why?'],
+  ],
+  keyDrive: [
+    ['❓', 'How it works', 'Each Keyboard Key part is ON while you hold its', 'key down. The keys tell the motor driver which', 'motors to turn, just like switches would.'],
+    ['ℹ️', 'Driving', 'F + J: forwards.   D + K: backwards.', 'F only: turn right.   J only: turn left.', 'F + K: spin on the spot.'],
+    ['💡', 'Try this', 'Tap a keycap on the board, then press another key,', 'to drive with the arrow keys instead.', 'Can you reach the flag without touching a wall?'],
+  ],
+  kitCar: [
+    ['❓', 'How a car works', 'One motor turns both BACK wheels, so they', 'always go the same speed. The FRONT wheels', 'don\'t drive: they steer.'],
+    ['👉', 'The steering servo', 'A servo turns to a position instead of spinning.', 'Its link (a thin steering rod) turns both', 'front wheels at once.'],
+    ['ℹ️', 'Speed', 'The dial tells the motor driver how fast:', '10 is full speed, 5 is half speed.', 'Slower is easier round corners!'],
+    ['💡', 'Try this', 'Can a car spin on the spot like a robot?', 'Try the Maze track: why is it harder?'],
+  ],
+  kitBackwards: [
+    ['❓', 'The puzzle', 'GO tells both motors to go forwards,', 'but the robot spins on the spot.', 'Something is wired wrong!'],
+    ['💡', 'Hint', 'A motor spins forwards when power goes into +.', 'Follow the red wires from B + and B −.', 'Which motor do they go to, and which plugs?'],
+  ],
+  calculator: [
+    ['❓', 'How it works', 'Keys travel along the green wire to the', 'calculator chip. It sends its answer to the', 'screen, and to the memory chip.'],
+    ['👉', 'The memory', 'Turn the selector, then press the red button:', '1 SAVES the answer, 2 LOADS it back into', 'the calculator, 3 CLEARS it.'],
+    ['👉', 'The crossover', 'Lets the two wires between the calculator', 'and the memory swap sides without tangling.'],
+  ],
+};
+
+// Lay help notes out in rows below everything else on the board, so they never cover a part.
+function placeHelpNotes(notes) {
+  if (!notes.length) return;
+  updateBoxes();
+  let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const c of circuit.comps) {
+    if (hiddenBy.has(c.id)) continue;
+    const s = sizeOf(c);
+    minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x + s.w); maxY = Math.max(maxY, c.y + s.h + 24);
+  }
+  const rowLimit = minX + Math.max(900, maxX - minX);
+  let x = minX, y = maxY + 50, rowH = 0;
+  for (const [icon, ...lines] of notes) {
+    const n = addComp('note', 0, 0);
+    n.state.text = lines.join('\n');
+    n.state.icon = icon;
+    const s = sizeOf(n);
+    if (x > minX && x + s.w > rowLimit) { x = minX; y += rowH + 24; rowH = 0; }
+    n.x = x; n.y = y;
+    x += s.w + 24;
+    rowH = Math.max(rowH, s.h);
+  }
+}
+
 function loadExample(key) {
   if (!confirmDiscard('Load this example')) return;
+  showExample(key);
+  startUntitled(EXAMPLES[key].name);
+}
+
+// Put an example on a fresh board (without asking first). Handbook projects can start from one,
+// without its help notes.
+function showExample(key, { notes = true } = {}) {
+  resetRuntime();
   circuit = emptyCircuit();
   pan = { x: 0, y: 0 };
   sel = null;
@@ -1211,9 +1795,9 @@ function loadExample(key) {
     wire: (a, ap, z, zp) => connect({ c: a.id, p: ap, dir: findPort(a, ap).dir }, { c: z.id, p: zp, dir: findPort(z, zp).dir }),
   };
   EXAMPLES[key].build(b);
-  tipEl.textContent = EXAMPLES[key].tip;
+  if (notes) placeHelpNotes(HELP[key] || []);
+  tipEl.textContent = EXAMPLES[key].tip + (notes && HELP[key] ? ' Help notes are below the circuit.' : '');
   save();
-  startUntitled(EXAMPLES[key].name);
 }
 
 const projectsEl = document.getElementById('projects');

@@ -19,14 +19,17 @@ const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;'
 // The palette, grouped by what each part does. Parts appear in the order listed.
 const CATEGORIES = [
   { id: 'power', name: 'Power', color: '#f5a000', items: ['battery'] },
-  { id: 'inputs', name: 'Inputs', color: '#ff8a3d', items: ['onoff', 'switch', 'button', 'selector2', 'selector', 'selector4', 'keypad', 'dial'] },
+  { id: 'inputs', name: 'Inputs', color: '#ff8a3d', items: ['onoff', 'switch', 'button', 'key', 'selector2', 'selector', 'selector4', 'keypad', 'dial'] },
   { id: 'sensors', name: 'Sensors', color: '#00a99d', items: ['lightsensor', 'doorsensor'] },
   { id: 'outputs', name: 'Outputs', color: '#ffc83d', items: ['bulb', 'buzzer', 'lcd', 'dicescreen', 'chest'] },
   { id: 'logic', name: 'Logic Gates', color: '#3dbbff', items: ['and', 'or', 'xor', 'not', 'nand', 'nor'] },
   { id: 'timing', name: 'Timing', color: '#e86a92', items: ['clock', 'ticker', 'timer', 'delay', 'seq3', 'seq4', 'stopwatch'] },
-  { id: 'chips', name: 'Chips', color: '#8a63ff', items: ['calculator', 'memory', 'adder', 'counter', 'toggle', 'random', 'codelock'] },
+  { id: 'chips', name: 'Chips', color: '#8a63ff', items: ['calculator', 'memory', 'adder', 'compare', 'counter', 'toggle', 'random', 'codelock'] },
   { id: 'wiring', name: 'Converters & Wiring', color: '#2bb673', items: ['bits2num', 'num2bits', 'crossover'] },
-  { id: 'layout', name: 'Labels & Boxes', color: '#5b6b8c', items: ['label', 'box'] },
+  { id: 'kit', name: 'Robot Kit', color: '#e8590c', items: ['chassis2', 'chassis4', 'chassisCar', 'kitBattery', 'driver', 'motor', 'wheel', 'servo', 'kitBump', 'kitLine', 'kitLight', 'kitDist'] },
+  { id: 'robots', name: 'Ready-made Robots', color: '#0a8fd1', items: ['bot', 'car'] },
+  { id: 'computer', name: 'Computer Parts', color: '#d9480f', items: ['program', 'pc', 'decoder', 'register', 'alu', 'picker'] },
+  { id: 'layout', name: 'Labels, Notes & Boxes', color: '#5b6b8c', items: ['label', 'note', 'box'] },
 ];
 
 /* ---------- helpers ---------- */
@@ -231,6 +234,140 @@ function randomPick({ from, to, step }) {
   return parseFloat((from + step * Math.floor(Math.random() * count)).toPrecision(10));
 }
 
+/* ---------- robots ---------- */
+
+// Two kinds of wire just for robot kits: power (from a battery pack, through a motor driver, to a
+// motor) and axles (a motor's spinning shaft, to a wheel).
+const pwr = (id, label, y) => ({ id, type: 'pwr', label, y });
+const axle = (id, label, y) => ({ id, type: 'axle', label, y });
+// A steering rod: from a steering servo to a car's front wheels. It carries how far to turn (-1 to 1).
+const rod = (id, label, y) => ({ id, type: 'rod', label, y });
+
+// Mounting spots on a robot chassis, in the chassis's own coordinates (the front of the robot is at
+// the top). `pos` and `dir` say where that spot is on the real robot: pos is [forwards, rightwards]
+// from the centre in tiles, and dir is which way a sensor there faces (radians, 0 = straight ahead).
+const KIT_COLS = [[20, 190], [200, 400], [410, 580]], KIT_ROWS = [[40, 170], [180, 310], [320, 450]];
+const zone = (col, row, name, label, pos, dir, wheel) => ({
+  name, label, x0: KIT_COLS[col][0], x1: KIT_COLS[col][1], y0: KIT_ROWS[row][0], y1: KIT_ROWS[row][1], pos, dir, wheel,
+});
+const half = (z, side, name, label, pos) => ({ ...z, name, label, pos, x0: side ? z.x0 + 102 : z.x0, x1: side ? z.x1 : z.x0 + 98 });
+const UNDER = zone(1, 1, 'under', '', [0.3, 0], 0);
+const CHASSIS_ZONES = {
+  chassis2: [
+    zone(0, 0, 'frontL', 'Front left', [0.27, -0.27], -0.6), zone(1, 0, 'front', 'Front', [0.38, 0], 0), zone(2, 0, 'frontR', 'Front right', [0.27, 0.27], 0.6),
+    zone(0, 1, 'wheelL', 'Left wheel', [0, -0.38], 0, 'L'), half(UNDER, 0, 'underL', 'Under left', [0.3, -0.21]),
+    half(UNDER, 1, 'underR', 'Under right', [0.3, 0.21]), zone(2, 1, 'wheelR', 'Right wheel', [0, 0.38], 0, 'R'),
+    zone(0, 2, 'sideL', 'Left side', [0, -0.38], -Math.PI / 2), zone(1, 2, 'back', 'Back', [-0.38, 0], Math.PI), zone(2, 2, 'sideR', 'Right side', [0, 0.38], Math.PI / 2),
+  ],
+  chassis4: [
+    zone(0, 0, 'wheelFL', 'Front left wheel', [0.28, -0.38], 0, 'L'), zone(1, 0, 'front', 'Front', [0.38, 0], 0), zone(2, 0, 'wheelFR', 'Front right wheel', [0.28, 0.38], 0, 'R'),
+    zone(0, 1, 'sideL', 'Left side', [0, -0.38], -Math.PI / 2), half(UNDER, 0, 'underL', 'Under left', [0.3, -0.21]),
+    half(UNDER, 1, 'underR', 'Under right', [0.3, 0.21]), zone(2, 1, 'sideR', 'Right side', [0, 0.38], Math.PI / 2),
+    zone(0, 2, 'wheelBL', 'Back left wheel', [-0.28, -0.38], 0, 'L'), zone(1, 2, 'back', 'Back', [-0.38, 0], Math.PI), zone(2, 2, 'wheelBR', 'Back right wheel', [-0.28, 0.38], 0, 'R'),
+  ],
+};
+// A car: sensors along the front, steerable front wheels either side of the steering spot, and
+// driven back wheels. `steer: true` marks the front wheel spots.
+CHASSIS_ZONES.chassisCar = [
+  zone(0, 0, 'frontL', 'Front left', [0.27, -0.27], -0.6), zone(1, 0, 'front', 'Front', [0.38, 0], 0), zone(2, 0, 'frontR', 'Front right', [0.27, 0.27], 0.6),
+  { ...zone(0, 1, 'wheelFL', 'Front left wheel (steers)', [0.25, -0.38], 0, 'L'), steer: true }, zone(1, 1, 'steer', 'Steering', [0.2, 0], 0),
+  { ...zone(2, 1, 'wheelFR', 'Front right wheel (steers)', [0.25, 0.38], 0, 'R'), steer: true },
+  zone(0, 2, 'wheelBL', 'Back left wheel', [-0.25, -0.38], 0, 'L'), half(zone(1, 2, 'under', '', [0, 0], 0), 0, 'underL', 'Under left', [-0.1, -0.21]),
+  half(zone(1, 2, 'under', '', [0, 0], 0), 1, 'underR', 'Under right', [-0.1, 0.21]), zone(2, 2, 'wheelBR', 'Back right wheel', [-0.25, 0.38], 0, 'R'),
+];
+
+// Which mounting spot (if any) a part sits in: the zone its middle is over.
+function mountZone(chassis, part) {
+  const T = TYPES[part.type], cx = part.x - chassis.x + T.w / 2, cy = part.y - chassis.y + T.h / 2;
+  return (CHASSIS_ZONES[chassis.type] || []).find(z => cx >= z.x0 && cx < z.x1 && cy >= z.y0 && cy < z.y1) || null;
+}
+
+function chassisType(kind) {
+  const four = kind === 'chassis4', car = kind === 'chassisCar';
+  return {
+    label: car ? 'Car Chassis' : four ? 'Four-Wheel Chassis' : 'Two-Wheel Chassis', icon: car ? '🚗' : four ? '🚙' : '🛞',
+    color: '#e8590c', w: 600, h: 670, frameless: true, container: true,
+    desc: car
+      ? 'The body of a car. The back wheels drive it (join them to a motor), and the front wheels steer (join them to a Steering Servo on the steering spot). It can\'t spin on the spot: it turns in a curve.'
+      : four
+      ? 'The body of a four-wheel robot. Drop wheels on the four wheel spots and sensors on the others. Wheels on each side work together, like a tank.'
+      : 'The body of a two-wheel robot (with a little ball wheel at the back). Drop wheels on the wheel spots, sensors where you want them to look, and motors and electronics in the bay.',
+    inputs: [], outputs: [],
+    init: () => ({ members: [] }),
+    draw: (c, io, ctx) => {
+      const W = 600, H = 670, zones = CHASSIS_ZONES[kind], filled = ctx.mounted(c);
+      let out = `<rect class="boxfill" width="${W}" height="${H}" rx="16"/><rect class="boxframe" width="${W}" height="${H}" rx="16"/>` +
+        `<path class="boxtitle kit" d="M0,16 a16,16 0 0 1 16,-16 h${W - 32} a16,16 0 0 1 16,16 v14 h-${W} z"/>` +
+        `<text x="14" y="21" class="t-tag" data-rename="1">${esc(c.name || TYPES[kind].label)} · front ▲</text>`;
+      // The robot's body seen from above, behind the mounting spots.
+      out += car
+        ? `<path d="M110,40 Q300,10 490,40 L540,440 Q300,470 60,440 Z" class="kit-body"/>`
+        : four
+        ? `<rect x="60" y="36" width="480" height="418" rx="40" class="kit-body"/>`
+        : `<ellipse cx="300" cy="245" rx="250" ry="212" class="kit-body"/><circle cx="300" cy="430" r="16" class="kit-caster"/>`;
+      for (const z of zones) {
+        const used = filled.has(z.name);
+        out += `<rect x="${z.x0}" y="${z.y0}" width="${z.x1 - z.x0}" height="${z.y1 - z.y0}" rx="10" class="kit-zone${z.wheel || z.name === 'steer' ? ' wheel' : ''}${used ? ' used' : ''}"/>` +
+          `<text x="${(z.x0 + z.x1) / 2}" y="${z.y1 - 8}" class="t-zone" text-anchor="middle">${z.label}</text>`;
+      }
+      out += `<rect x="20" y="460" width="560" height="190" rx="10" class="kit-zone bay"/>` +
+        `<text x="300" y="642" class="t-zone" text-anchor="middle">Electronics bay: battery, motor driver, motors</text>`;
+      return out;
+    },
+  };
+}
+
+// The sensor plugs every robot chassis has (the Arena works out their values; see arena.js).
+const ROBOT_SENSORS = [
+  sig('bumpL', 'bump L', 20), sig('bumpR', 'bump R', 42), sig('lineL', 'line L', 64), sig('lineR', 'line R', 86),
+  sig('light', 'light', 108), sig('wallL', 'wall L', 130), sig('wallR', 'wall R', 152), num('dist', 'dist', 174),
+];
+function robotSenses(c, ctx) {
+  const s = ctx.rt(c).sense || {};
+  return {
+    bumpL: !!s.bumpL, bumpR: !!s.bumpR, lineL: !!s.lineL, lineR: !!s.lineR,
+    light: !!s.light, wallL: !!s.wallL, wallR: !!s.wallR, dist: typeof s.dist === 'number' ? s.dist : null,
+  };
+}
+
+/* ---------- the 4-bit computer ---------- */
+
+// The instructions a Program Card can hold. `n` says whether the instruction uses a number.
+const OPS = [
+  { name: 'HALT', n: false, help: 'stop' },
+  { name: 'LOAD', n: true, help: 'put the number in the register' },
+  { name: 'ADD', n: true, help: 'add the number' },
+  { name: 'SUB', n: true, help: 'take away the number' },
+  { name: 'OUT', n: false, help: 'show the register on the screen' },
+  { name: 'JUMP', n: true, help: 'go to that line' },
+  { name: 'JUMP IF 0', n: true, help: 'go to that line if the register is 0' },
+  { name: 'NOTHING', n: false, help: 'do nothing' },
+];
+
+const PROGRAMS = {
+  countdown: { name: 'Countdown 9 to 0', rows: [[1, 9], [4], [3, 1], [6, 5], [5, 1], [4], [0]] },
+  add: { name: 'Add 3 + 4', rows: [[1, 3], [2, 4], [4], [0]] },
+  count: { name: 'Count up forever', rows: [[1, 0], [4], [2, 1], [5, 1]] },
+  threes: { name: 'Three times table', rows: [[1, 0], [2, 3], [4], [5, 1]] },
+  // Light shows: with the output wired to lights through Number → Bits, each OUT is a pattern.
+  bounce: { name: 'Lights: bouncing light', rows: [[1, 1], [4], [1, 2], [4], [1, 4], [4], [1, 8], [4], [1, 4], [4], [1, 2], [4], [5, 0]] },
+  fill: { name: 'Lights: fill up and empty', rows: [[1, 1], [4], [2, 2], [4], [2, 4], [4], [2, 8], [4], [1, 0], [4], [5, 0]] },
+  flash: { name: 'Lights: flash all on and off', rows: [[1, 15], [4], [1, 0], [4], [5, 0]] },
+  wigwag: { name: 'Lights: wig-wag', rows: [[1, 5], [4], [1, 10], [4], [5, 0]] },
+  blank: { name: 'Empty card', rows: [] },
+};
+
+function programRows(key) {
+  const rows = PROGRAMS[key].rows.map(([op, n = 0]) => ({ op, n }));
+  while (rows.length < 16) rows.push({ op: 0, n: 0 });
+  return rows;
+}
+
+// The icons a note can show; tapping the icon moves to the next one.
+const NOTE_ICONS = ['', '❓', 'ℹ️', '💡', '👉', '⚠️', '⭐'];
+
+const nib = v => (typeof v === 'number' && isFinite(v) ? ((Math.floor(v) % 16) + 16) % 16 : 0);
+
 const PIPS = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]],
   5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] };
 
@@ -259,6 +396,21 @@ const TYPES = {
       return `<circle cx="24" cy="40" r="6" fill="#2e3150"/><circle cx="76" cy="40" r="6" fill="#2e3150"/>` +
         `<line x1="24" y1="40" x2="${on ? 76 : 66}" y2="${on ? 40 : 14}" stroke="${col}" stroke-width="7" stroke-linecap="round"/>` +
         `<text x="10" y="18" class="t-tag">${on ? 'ON' : 'OFF'}</text>`;
+    },
+  },
+  // A key on the real keyboard: ON while it's held. Several can be held at once (F and J together).
+  key: {
+    label: 'Keyboard Key', icon: '⌨️', color: '#ff8a3d', w: 96, h: 70,
+    desc: 'ON while you hold its key down on your keyboard. Tap it, then press the key you want it to use. It has its own power, and you can hold several keys at once.',
+    inputs: [], outputs: [sig('out')],
+    init: () => ({ code: 'KeyF', label: 'F' }),
+    eval: (c, i, ctx) => ({ out: ctx.keyHeld(c.state.code) }),
+    onClick: (c, ctx) => ctx.chooseKey(c),
+    draw: (c, io, ctx) => {
+      const listening = ctx.choosingKey(c), down = io.out.out, label = esc(c.state.label);
+      return `<rect x="22" y="${down ? 12 : 8}" width="52" height="${down ? 40 : 44}" rx="9" fill="${down ? '#ffcf33' : '#fff'}" stroke="#2e3150" stroke-width="3"/>` +
+        `<text x="48" y="${down ? 40 : 38}" text-anchor="middle" class="t-keycap" style="font-size:${label.length > 2 ? 12 : 22}px">${listening ? '?' : label}</text>` +
+        `<text x="48" y="64" class="t-tiny" text-anchor="middle">${listening ? 'press a key…' : 'tap to change'}</text>`;
     },
   },
   // A switch with its own power, so circuits with lots of inputs don't need a battery wire to each one.
@@ -699,6 +851,247 @@ const TYPES = {
     },
   },
 
+  /* Computer parts */
+  program: {
+    label: 'Program Card', icon: '📜', color: '#ff8a3d', w: 220, h: 270,
+    desc: 'Holds a program of 16 lines. Tap it to write the program. Put an address (line number) in, and that line\'s instruction comes out: op (which instruction) and number.',
+    inputs: [num('address', 'line', 135)],
+    outputs: [num('op', 'op', 100), num('value', 'number', 170)],
+    init: () => ({ rows: programRows('countdown') }),
+    eval: (c, i) => {
+      const row = c.state.rows[nib(i.address)] || { op: 0, n: 0 };
+      return { op: row.op, value: row.n };
+    },
+    onClick: (c, ctx) => ctx.editProgram(c),
+    draw: (c, io) => {
+      const at = typeof io.in.address === 'number' ? nib(io.in.address) : -1;
+      let s = `<rect x="40" y="10" width="112" height="250" rx="8" fill="#fff8ea" stroke="#2e3150" stroke-width="2"/>`;
+      c.state.rows.forEach((r, k) => {
+        const y = 12 + k * 15.5, op = OPS[r.op];
+        if (k === at) s += `<rect x="42" y="${y}" width="108" height="15" rx="4" fill="#ffcf33"/>`;
+        s += `<text x="46" y="${y + 11.5}" class="t-code" style="opacity:.5">${k}</text>` +
+          `<text x="62" y="${y + 11.5}" class="t-code">${op.name}${op.n ? ' ' + r.n : ''}</text>`;
+      });
+      return s + `<text x="96" y="268" class="t-tiny" text-anchor="middle" style="fill:#2e3150">tap to edit</text>`;
+    },
+  },
+  pc: {
+    label: 'Program Counter', icon: '👉', color: '#d9480f', w: 130, h: 130,
+    desc: 'Points at the line of the program to run. When step turns OFF (at the end of each tick) it moves to the next line, or, if jump is turning off too, to the line on its "to" plug. Reset goes back to line 0.',
+    inputs: [sig('step', 'step', 26), sig('jump', 'jump', 52), num('to', 'to', 78), sig('reset', 'reset', 104)],
+    outputs: [num('out', 'line')],
+    init: () => ({ count: 0, prevStep: false, prevJump: false }),
+    eval: c => ({ out: c.state.count }),
+    commit: (c, i) => {
+      const s = c.state, stepNow = !!i.step, jumpNow = !!i.jump;
+      if (i.reset) {
+        // After a reset, wait for a fresh tick to begin, so a tick that was already
+        // under way can't move us off line 0 before line 0 has run.
+        s.count = 0;
+        s.waiting = true;
+      } else if (s.waiting) {
+        if (stepNow && !s.prevStep) s.waiting = false;
+      } else if (s.prevJump && !jumpNow) s.count = nib(i.to);
+      else if (s.prevStep && !stepNow) s.count = (s.count + 1) % 16;
+      s.prevStep = stepNow;
+      s.prevJump = jumpNow;
+    },
+    draw: c => `<text x="74" y="70" class="t-huge" text-anchor="middle">${c.state.count}</text>`,
+  },
+  decoder: {
+    label: 'Decoder Chip', icon: '🔀', color: '#d9480f', w: 100, h: 196,
+    desc: 'Turns a number from 0 to 7 into one ON wire: put 2 in and only output 2 turns ON.',
+    inputs: [num('in', 'in')], outputs: range(8).map(k => sig('d' + k, String(k), 20 + k * 22)),
+    eval: (c, i) => {
+      const o = {}, v = typeof i.in === 'number' ? Math.floor(i.in) : -1;
+      range(8).forEach(k => { o['d' + k] = v === k; });
+      return o;
+    },
+    draw: (c, io) => `<text x="48" y="104" class="t-big" text-anchor="middle">${typeof io.in.in === 'number' ? io.in.in : '–'}</text>`,
+  },
+  register: {
+    label: 'Register Chip', icon: '🗄️', color: '#d9480f', w: 130, h: 100,
+    desc: 'Remembers a number, like a memory chip, but only grabs it at the instant store turns ON (not the whole time it is on). Always shows its number on out; "is 0" is ON when that number is 0.',
+    inputs: [num('in', 'in', 26), sig('store', 'store', 52), sig('clear', 'clear', 78)],
+    outputs: [num('out', 'out', 34), sig('zero', 'is 0', 70)],
+    init: () => ({ value: 0, prev: false }),
+    eval: c => ({ out: c.state.value, zero: c.state.value === 0 }),
+    commit: (c, i) => {
+      const v = !!i.store;
+      if (i.clear) c.state.value = 0;
+      else if (v && !c.state.prev) c.state.value = nib(i.in);
+      c.state.prev = v;
+    },
+    draw: c => `<text x="66" y="62" class="t-huge" text-anchor="middle">${c.state.value}</text>`,
+  },
+  alu: {
+    label: 'ALU Chip', icon: '➗', color: '#d9480f', w: 110, h: 96,
+    desc: 'The maths part of a computer. Adds A and B, or takes B away from A when subtract is ON. It works with 0 to 15 and wraps round, like a clock: 15 + 1 = 0.',
+    inputs: [num('a', 'A', 24), num('b', 'B', 48), sig('sub', 'subtract', 72)], outputs: [num('out')],
+    eval: (c, i) => ({ out: nib(i.sub ? nib(i.a) - nib(i.b) : nib(i.a) + nib(i.b)) }),
+    draw: (c, io) => `<text x="80" y="58" class="t-huge" text-anchor="middle">${io.in.sub ? '−' : '+'}</text>`,
+  },
+  picker: {
+    label: 'Number Picker', icon: '🔢', color: '#d9480f', w: 110, h: 90,
+    desc: 'Lets one of two numbers through: A normally, B while pick B is ON.',
+    inputs: [num('a', 'A', 22), num('b', 'B', 45), sig('pick', 'pick B', 68)], outputs: [num('out')],
+    eval: (c, i) => ({ out: i.pick ? i.b : i.a }),
+    draw: (c, io) => `<text x="84" y="52" class="t-big" text-anchor="middle">${io.in.pick ? 'B' : 'A'}</text>`,
+  },
+
+  /* Robots */
+  bot: {
+    label: 'Two-Wheel Robot', icon: '🤖', color: '#0a8fd1', w: 160, h: 190,
+    desc: 'A robot that drives around the Arena. Each wheel has a forward plug and a back plug: both wheels forward drives straight, one forward and one back spins on the spot. Its sensors come out on the right: bumpers, two line sensors underneath, a light sensor, side whiskers that feel walls beside it, and dist (how many tiles to the wall ahead).',
+    inputs: [sig('lf', 'left fwd', 26), sig('lb', 'left back', 52), sig('rf', 'right fwd', 78), sig('rb', 'right back', 104)],
+    outputs: ROBOT_SENSORS,
+    eval: (c, i, ctx) => robotSenses(c, ctx),
+    // Shows the robot from above, with each wheel green going forward and red going back.
+    draw: (c, io) => {
+      const wheel = (f, b) => (f && !b ? '#4dd86b' : b && !f ? '#ff5c5c' : '#2e3150');
+      const l = wheel(io.in.lf, io.in.lb), r = wheel(io.in.rf, io.in.rb);
+      return `<g transform="translate(84,96)">` +
+        `<rect x="-16" y="-34" width="32" height="11" rx="4" fill="${l}"/>` +
+        `<rect x="-16" y="23" width="32" height="11" rx="4" fill="${r}"/>` +
+        `<rect x="-20" y="-24" width="40" height="48" rx="12" fill="#fff"/>` +
+        `<path d="M8,-8 L18,0 L8,8 Z" fill="#0a8fd1"/>` +
+        `<text x="-4" y="5" font-size="14" text-anchor="middle">🤖</text></g>`;
+    },
+  },
+
+  car: {
+    label: 'Car', icon: '🚗', color: '#0a8fd1', w: 160, h: 190,
+    desc: 'A car for the Arena. "go" drives forwards, "reverse" backwards, and the steer plugs turn its front wheels. Unlike the two-wheel robot it can\'t spin on the spot, so it has to drive round corners. It has the same sensors as the robot.',
+    inputs: [sig('go', 'go', 26), sig('rev', 'reverse', 52), sig('left', 'steer L', 78), sig('right', 'steer R', 104)],
+    outputs: ROBOT_SENSORS,
+    eval: (c, i, ctx) => robotSenses(c, ctx),
+    draw: (c, io) => {
+      const moving = io.in.go !== io.in.rev, body = moving ? (io.in.go ? '#4dd86b' : '#ff5c5c') : '#2e3150';
+      const steer = (io.in.right ? 1 : 0) - (io.in.left ? 1 : 0);
+      return `<g transform="translate(84,96)">` +
+        `<rect x="-22" y="-30" width="12" height="7" rx="2" fill="${body}"/><rect x="-22" y="23" width="12" height="7" rx="2" fill="${body}"/>` +
+        `<g transform="translate(16,-26) rotate(${steer * 25})"><rect x="-6" y="-4" width="12" height="7" rx="2" fill="#2e3150"/></g>` +
+        `<g transform="translate(16,26) rotate(${steer * 25})"><rect x="-6" y="-3" width="12" height="7" rx="2" fill="#2e3150"/></g>` +
+        `<rect x="-28" y="-22" width="56" height="44" rx="10" fill="#fff"/>` +
+        `<text x="0" y="6" font-size="18" text-anchor="middle">🚗</text></g>`;
+    },
+  },
+  compare: {
+    label: 'Compare Chip', icon: '⚖️', color: '#8a63ff', w: 120, h: 96,
+    desc: 'Compares two numbers. Exactly one of its outputs is ON: A is smaller than B, A equals B, or A is bigger than B.',
+    inputs: [num('a', 'A', 30), num('b', 'B', 66)],
+    outputs: [sig('lt', 'A < B', 24), sig('eq', 'A = B', 48), sig('gt', 'A > B', 72)],
+    eval: (c, i) => {
+      const a = typeof i.a === 'number' ? i.a : 0, b = typeof i.b === 'number' ? i.b : 0;
+      return { lt: a < b, eq: a === b, gt: a > b };
+    },
+    draw: (c, io) => {
+      const a = typeof io.in.a === 'number' ? io.in.a : 0, b = typeof io.in.b === 'number' ? io.in.b : 0;
+      return `<text x="54" y="56" class="t-big" text-anchor="middle">${a < b ? '<' : a > b ? '>' : '='}</text>`;
+    },
+  },
+
+  /* Robot kit */
+  chassis2: chassisType('chassis2'),
+  chassis4: chassisType('chassis4'),
+  chassisCar: chassisType('chassisCar'),
+  servo: {
+    label: 'Steering Servo', icon: '🎡', color: '#e8590c', w: 130, h: 92,
+    desc: 'A servo is a motor that turns to a position instead of spinning round and round. Mount it on a car\'s steering spot and join its "link" to the front wheels\' "steer" dots. Steer L / steer R turn the wheels, or plug a number (-5 to 5) into "turn".',
+    inputs: [sig('left', 'steer L', 24), sig('right', 'steer R', 46), num('turn', 'turn', 70)], outputs: [rod('link', 'link', 46)],
+    eval: (c, i) => {
+      if (typeof i.turn === 'number' && isFinite(i.turn)) return { link: Math.max(-5, Math.min(5, i.turn)) / 5 };
+      return { link: (i.right ? 1 : 0) - (i.left ? 1 : 0) };
+    },
+    draw: (c, io) => {
+      const a = (io.out.link || 0) * 45;
+      return `<rect x="50" y="26" width="36" height="40" rx="6" fill="#2e3150"/>` +
+        `<g transform="translate(68,40) rotate(${a.toFixed(0)})"><rect x="-4" y="-22" width="8" height="26" rx="4" fill="#fff"/><circle r="5" fill="#ffcf33"/></g>`;
+    },
+  },
+  kitBattery: {
+    label: 'Battery Pack', icon: '🔋', color: '#e8590c', w: 120, h: 76,
+    desc: 'Powers a robot. "motors" gives strong power for a motor driver (red power wire). "logic" powers sensors and switches.',
+    inputs: [], outputs: [pwr('motor', 'motors', 26), sig('logic', 'logic', 54)],
+    eval: () => ({ motor: true, logic: true }),
+    draw: () => `<rect x="20" y="20" width="46" height="36" rx="6" fill="#2e3150"/><rect x="66" y="31" width="6" height="14" rx="2" fill="#2e3150"/>` +
+      `<rect x="25" y="25" width="14" height="26" rx="3" fill="#7dff8a"/><rect x="42" y="25" width="14" height="26" rx="3" fill="#7dff8a"/>`,
+  },
+  driver: {
+    label: 'Motor Driver Chip', icon: '🎛️', color: '#e8590c', w: 160, h: 196,
+    desc: 'Gates are too weak to turn a motor, so they tell this chip what to do and it switches the battery\'s power to the motors. Each motor (A and B) has a forward and a back input, a speed input (0 to 10, or full speed if nothing is plugged in), and a + and − output to wire to the motor.',
+    inputs: [pwr('power', 'power', 24), sig('fwdA', 'A fwd', 52), sig('backA', 'A back', 74), num('speedA', 'A speed', 96),
+      sig('fwdB', 'B fwd', 128), sig('backB', 'B back', 150), num('speedB', 'B speed', 172)],
+    outputs: [pwr('aP', 'A +', 62), pwr('aN', 'A −', 86), pwr('bP', 'B +', 138), pwr('bN', 'B −', 162)],
+    // Power out is a level from 0 to 1: the speed input sets how strong it is.
+    eval: (c, i) => {
+      const level = v => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(10, v)) / 10 : 1);
+      const ch = (f, b, sp) => { const l = i.power ? level(sp) : 0; return [f && !b ? l : 0, b && !f ? l : 0]; };
+      const [aP, aN] = ch(i.fwdA, i.backA, i.speedA), [bP, bN] = ch(i.fwdB, i.backB, i.speedB);
+      return { aP, aN, bP, bN };
+    },
+    draw: (c, io) => {
+      const state = (P, N) => (io.out[P] ? '▶' : io.out[N] ? '◀' : '■');
+      const pct = P => { const v = io.out[P] || io.out[P.replace('P', 'N')] || 0; return v && v < 1 ? `${Math.round(v * 100)}%` : ''; };
+      return `<text x="80" y="82" class="t-big" text-anchor="middle">${state('aP', 'aN')}</text>` +
+        `<text x="80" y="98" class="t-tiny" text-anchor="middle">${pct('aP')}</text>` +
+        `<text x="80" y="158" class="t-big" text-anchor="middle">${state('bP', 'bN')}</text>` +
+        `<text x="80" y="174" class="t-tiny" text-anchor="middle">${pct('bP')}</text>` +
+        (io.in.power ? '' : `<text x="80" y="190" class="t-tiny" text-anchor="middle">no power!</text>`);
+    },
+  },
+  motor: {
+    label: 'Motor', icon: '⚙️', color: '#e8590c', w: 120, h: 80,
+    desc: 'Spins its shaft when power flows through it. Power into + spins it forwards; swap the two wires round and it spins backwards! Join its shaft to a wheel with an axle.',
+    inputs: [pwr('p', '+', 26), pwr('n', '−', 54)], outputs: [axle('shaft', 'shaft', 40)],
+    // Spins forwards with power into +, backwards with power into −, faster with more power.
+    eval: (c, i) => ({ shaft: (+i.p || 0) - (+i.n || 0) }),
+    draw: (c, io, ctx) => {
+      const spin = io.out.shaft || 0, a = (ctx.now / 4 * spin) % 360;
+      return `<circle cx="60" cy="40" r="22" fill="#2e3150"/><g transform="translate(60,40) rotate(${a.toFixed(0)})">` +
+        `<rect x="-3" y="-18" width="6" height="36" rx="3" fill="${spin ? '#ffcf33' : '#9aa0b8'}"/><rect x="-18" y="-3" width="36" height="6" rx="3" fill="${spin ? '#ffcf33' : '#9aa0b8'}"/></g>`;
+    },
+  },
+  wheel: {
+    label: 'Wheel', icon: '🛞', color: '#e8590c', w: 96, h: 76,
+    desc: 'A robot wheel. Put it on a wheel spot of a chassis and join it to a motor\'s shaft with an axle. Green means rolling forwards, red backwards. On a car\'s front wheel spot, join "steer" to a Steering Servo to make it turn.',
+    inputs: [axle('shaft', 'axle', 26), rod('steer', 'steer', 54)], outputs: [],
+    draw: (c, io) => {
+      const v = io.in.shaft || 0, col = v > 0 ? '#4dd86b' : v < 0 ? '#ff5c5c' : '#2e3150';
+      const turn = (typeof io.in.steer === 'number' ? io.in.steer : 0) * 35;
+      return `<g transform="rotate(${turn.toFixed(0)} 58 38)"><rect x="41" y="10" width="34" height="56" rx="10" fill="${col}"/>` +
+        `<rect x="47" y="16" width="22" height="44" rx="6" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="4 4"/></g>`;
+    },
+  },
+  kitBump: {
+    label: 'Bump Switch', icon: '💥', color: '#e8590c', w: 100, h: 64,
+    desc: 'A switch that is pressed when it touches a wall. Mount it on a chassis spot facing the way you want to feel. Power in, and power comes out only while it\'s pressed.',
+    inputs: [sig('in', 'in')], outputs: [sig('out', 'out')],
+    eval: (c, i, ctx) => ({ out: !!i.in && !!ctx.rt(c).reading }),
+    draw: (c, io, ctx) => `<rect x="34" y="${ctx.rt(c).reading ? 28 : 22}" width="32" height="14" rx="4" fill="#2e3150"/><rect x="30" y="40" width="40" height="8" rx="3" fill="#9aa0b8"/>`,
+  },
+  kitLine: {
+    label: 'Line Sensor', icon: '⬛', color: '#e8590c', w: 100, h: 64,
+    desc: 'Looks down at the floor: ON over a dark line. Mount it underneath the robot. Needs power.',
+    inputs: [sig('power', 'power')], outputs: [sig('out', 'out')],
+    eval: (c, i, ctx) => ({ out: !!i.power && !!ctx.rt(c).reading }),
+    draw: (c, io) => `<circle cx="50" cy="32" r="12" fill="${io.out.out ? '#ffcf33' : '#2e3150'}" stroke="#fff" stroke-width="3"/>`,
+  },
+  kitLight: {
+    label: 'Light Sensor', icon: '👁️', color: '#e8590c', w: 100, h: 64,
+    desc: 'ON when it can see a lamp in the direction it faces. Mount it where you want it to look. Needs power.',
+    inputs: [sig('power', 'power')], outputs: [sig('out', 'out')],
+    eval: (c, i, ctx) => ({ out: !!i.power && !!ctx.rt(c).reading }),
+    draw: (c, io) => `<ellipse cx="50" cy="32" rx="16" ry="11" fill="#fff"/><circle cx="50" cy="32" r="6" fill="${io.out.out ? '#ffb800' : '#2e3150'}"/>`,
+  },
+  kitDist: {
+    label: 'Distance Sensor', icon: '📡', color: '#e8590c', w: 110, h: 64,
+    desc: 'Measures how many tiles away the wall is, in the direction it faces. Mount it where you want it to look. Needs power.',
+    inputs: [sig('power', 'power')], outputs: [num('out', 'dist')],
+    eval: (c, i, ctx) => ({ out: i.power && typeof ctx.rt(c).reading === 'number' ? ctx.rt(c).reading : null }),
+    draw: () => `<circle cx="44" cy="32" r="9" fill="#2e3150" stroke="#fff" stroke-width="2"/><circle cx="64" cy="32" r="9" fill="#2e3150" stroke="#fff" stroke-width="2"/>`,
+  },
+
   /* Labels & boxes */
   label: {
     label: 'Label', icon: '🏷️', color: '#fff3a8', w: 110, h: 36, frameless: true,
@@ -712,8 +1105,33 @@ const TYPES = {
         `<text x="${w / 2}" y="23" class="t-note" text-anchor="middle">${esc(c.state.text)}</text></g>`;
     },
   },
+  note: {
+    label: 'Note', icon: '📝', color: '#fff3a8', w: 220, h: 90, frameless: true,
+    desc: 'A sticky note for explaining things, with as many lines as you like. The first line is its title. Double-click it to write on it, and tap the little circle in its corner to give it an icon.',
+    inputs: [], outputs: [],
+    init: () => ({ text: 'Note\nDouble-click to write on me.', icon: '' }),
+    size: c => {
+      const lines = String(c.state.text).split('\n');
+      const widest = Math.max(...lines.map((l, k) => l.length * (k === 0 ? 8.4 : 7.2)));
+      return { w: Math.max(150, Math.round(widest) + 54), h: lines.length * 18 + 22 };
+    },
+    onAct: (c, act) => {
+      if (act === 'icon') c.state.icon = NOTE_ICONS[(NOTE_ICONS.indexOf(c.state.icon || '') + 1) % NOTE_ICONS.length];
+    },
+    draw: c => {
+      const { w, h } = TYPES.note.size(c), lines = String(c.state.text).split('\n'), icon = c.state.icon || '';
+      // Tap the icon (or the faint circle, when there isn't one) to change it.
+      const iconSlot = `<g data-act="icon" class="key"><rect x="6" y="5" width="28" height="28" fill="transparent"/>` +
+        (icon ? `<text x="20" y="26" font-size="17" text-anchor="middle">${icon}</text>`
+          : `<circle cx="20" cy="19" r="8" fill="none" stroke="#2e3150" stroke-width="1.5" stroke-dasharray="3 3" opacity=".3"/>`) + `</g>`;
+      return `<g data-rename="1"><rect class="body" width="${w}" height="${h}" rx="4" fill="#fff3a8"/>` +
+        `<path d="M${w - 18},${h} L${w},${h - 18} L${w},${h} Z" fill="#f0dc6e"/>` +
+        lines.map((l, k) => `<text x="${k === 0 ? 40 : 14}" y="${25 + k * 18}" class="${k === 0 ? 't-note-title' : 't-note-line'}">${esc(l) || ' '}</text>`).join('') +
+        `</g>` + iconSlot;
+    },
+  },
   box: {
-    label: 'Box', icon: '📦', color: '#5b6b8c', w: 360, h: 240, frameless: true,
+    label: 'Box', icon: '📦', color: '#5b6b8c', w: 360, h: 240, frameless: true, container: true,
     desc: 'Put parts inside to make your own chip. It gets a plug on the left for every input inside and on the right for every output. Wire the ones you need, outside and inside, and double-click a plug\'s name to name it. Close it to hide the inside, or press ⭐ to save it as a chip.',
     inputs: [], outputs: [],
     // members: the parts you have dropped into it. plugNames: names you gave its plugs.
@@ -775,7 +1193,7 @@ const TYPES = {
         T.lanes(c, 'R').forEach((k, row) => { out += label('R' + k, w - 12, 44 + row * 26, 'end'); });
         return out;
       }
-      let out = `<rect class="boxframe" width="${w}" height="${h}" rx="16"/>` +
+      let out = `<rect class="boxfill" width="${w}" height="${h}" rx="16"/><rect class="boxframe" width="${w}" height="${h}" rx="16"/>` +
         `<path class="boxtitle" d="M0,16 a16,16 0 0 1 16,-16 h${w - 32} a16,16 0 0 1 16,16 v14 h-${w} z"/>` +
         `<text x="14" y="21" class="t-tag" data-rename="1">${name}${s.chipId ? ' (chip)' : ''}</text>` + icons('#fff') +
         `<g data-resize="1" class="resize"><path d="M${w - 4},${h - 18} L${w - 18},${h - 4} M${w - 4},${h - 10} L${w - 10},${h - 4}"/><rect x="${w - 24}" y="${h - 24}" width="24" height="24" fill="transparent"/></g>`;
