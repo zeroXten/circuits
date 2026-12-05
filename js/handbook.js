@@ -55,6 +55,12 @@ const dialInto = (toType, plug, value) => circuit.wires.some(w => {
   return d && t && d.type === 'dial' && d.state.value === value && t.type === toType && w.to.p === plug;
 });
 const registerAt = v => partsOf('register').some(r => r.state.value === v);
+// The kit car's ↑ key is being held, and the car isn't moving.
+const upHeldButStopped = () => partsOf('key').some(k => k.state.code === 'ArrowUp' && getRt(k).out.out) &&
+  circuit.comps.some(c => c.type === 'chassisCar' && getRt(c).pose && getRt(c).pose.left === 0);
+const frontDistance = () => { const s = partsOf('kitDist').find(d => typeof getRt(d).reading === 'number'); return s ? getRt(s).reading : null; };
+// The motor driver is sending motor A some power, but not much.
+const drivingSlowly = () => partsOf('driver').some(d => getRt(d).out.aP > 0 && getRt(d).out.aP < 0.5);
 const inputsWiredTo = (toType, plug) => ['onoff', 'key', 'switch', 'button'].some(t => wired(t, 'out', toType, plug));
 
 // How many parts of this type are on a robot chassis.
@@ -308,6 +314,22 @@ const HANDBOOK = [
           { text: 'Wire the second Compare chip\'s "A > B" to the motor driver\'s "A fwd", so the car drives whenever the speed is above 0.', hint: 'It replaces the ↑ key\'s wire. You can throw the old speed dial and ↑ key away now.', check: () => wired('compare', 'gt', 'driver', 'fwdA') },
           { text: 'Hold Space and watch the Register count up to 10. The car gets faster!', once: true, check: () => registerAt(10) },
           { text: 'Now let go: the speed counts back down and the car rolls to a stop.', check: () => registerAt(0) && circuit.comps.some(c => c.type === 'chassisCar' && getRt(c).pose && getRt(c).pose.left === 0) },
+        ],
+      },
+      {
+        id: 'carBrake', icon: '🛑', title: 'Automatic brakes', startFrom: 'kitCar',
+        intro: 'Give the car a distance sensor so it slows down when a wall is getting close, and stops by itself before it crashes, even if you keep holding ↑.',
+        steps: [
+          { text: 'Put a Distance Sensor on the car\'s Front spot.', part: 'kitDist', hint: 'The Front spot is in the middle of the top row of the car chassis.', check: () => onCarSpots('kitDist', 'front') >= 1 },
+          { text: 'Wire the battery pack\'s "logic" dot to the sensor\'s "power" dot.', hint: 'Sensors need power to work. Its "dist" output says how many tiles away the wall in front is.', check: () => wired('kitBattery', 'logic', 'kitDist', 'power') },
+          { text: 'STOP ZONE: add a Compare Chip. Wire the sensor\'s "dist" into its "A", and a Number Dial set to 1 into its "B".', part: 'compare', hint: '"A < B" will be ON when the wall is less than 1 tile away.', check: () => wired('kitDist', 'out', 'compare', 'a') && dialInto('compare', 'b', 1) },
+          { text: 'Add a NOT gate and wire the Compare chip\'s "A < B" into it. The NOT gate is ON while the wall is NOT too close.', part: 'not', check: () => wired('compare', 'lt', 'not', 'a') },
+          { text: 'Add an AND gate. Wire the ↑ key and the NOT gate into it, and the AND gate to the motor driver\'s "A fwd".', part: 'and', hint: 'Now the car only drives when you hold ↑ AND the wall isn\'t too close. The AND gate\'s wire replaces the ↑ key\'s old one.', check: () => wired('key', 'out', 'and') && wired('not', 'out', 'and') && wired('and', 'out', 'driver', 'fwdA') },
+          { text: 'Try it! Hold ↑ and drive straight at a wall. The car stops by itself just before it hits.', once: true, hint: 'Keep holding ↑ the whole time: the car still stops.', check: () => upHeldButStopped() && frontDistance() !== null && frontDistance() < 1 },
+          { text: 'SLOW ZONE: add another Compare Chip. Wire the sensor\'s "dist" into its "A", and a Number Dial set to 3 into its "B".', part: 'compare', check: () => countWires('kitDist', 'out', 'compare', 'a') >= 2 && dialInto('compare', 'b', 3) },
+          { text: 'Add a Number Picker. Wire the car\'s "speed" dial into its "A", and a new Number Dial set to 2 into its "B".', part: 'picker', hint: 'A is the normal speed, B is the slow speed.', check: () => wired('dial', 'out', 'picker', 'a') && dialInto('picker', 'b', 2) },
+          { text: 'Wire the slow-zone Compare chip\'s "A < B" into the picker\'s "pick B", and the picker\'s output to the motor driver\'s "A speed".', check: () => wired('compare', 'lt', 'picker', 'pick') && wired('picker', 'out', 'driver', 'speedA') },
+          { text: 'Press ↺ Restart in the Arena, then drive at a wall again: the car slows down as it gets close, then stops.', check: () => drivingSlowly() },
         ],
       },
     ],
