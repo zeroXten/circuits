@@ -49,6 +49,12 @@ const carMotorToBackWheels = () => {
     return mountZone(ch, wh)?.name.startsWith('wheelB');
   }).length;
 };
+// A Number Dial set to `value`, wired into a `toType` part's `plug`.
+const dialInto = (toType, plug, value) => circuit.wires.some(w => {
+  const d = compById(w.from.c), t = compById(w.to.c);
+  return d && t && d.type === 'dial' && d.state.value === value && t.type === toType && w.to.p === plug;
+});
+const registerAt = v => partsOf('register').some(r => r.state.value === v);
 const inputsWiredTo = (toType, plug) => ['onoff', 'key', 'switch', 'button'].some(t => wired(t, 'out', toType, plug));
 
 // How many parts of this type are on a robot chassis.
@@ -280,6 +286,28 @@ const HANDBOOK = [
           { text: 'Plug a Number Dial into the motor driver\'s "A speed" and set it to 5.', part: 'dial', hint: '5 is half speed. 10 is full speed.', check: () => (wired('dial', 'out', 'driver', 'speedA') || wired('dial', 'out', 'driver', 'speedB')) && partsOf('dial').some(d => d.state.value === 5) },
           { text: 'Drag the old two-wheel chassis to the bin.', check: () => !has('chassis2') },
           { text: 'Turn on "A forward" and drive your car! Steer it round the room.', check: () => circuit.comps.some(c => c.type === 'chassisCar' && getRt(c).pose && getRt(c).pose.left > 0) },
+        ],
+      },
+      {
+        id: 'accelerator', icon: '🦶', title: 'Add an accelerator pedal', startFrom: 'kitCar',
+        intro: 'Make the Space bar work like a car\'s pedal: hold it and the car speeds up to 10, let go and it slows down to a stop. You\'ll build it from a register, an ALU and some gates.',
+        steps: [
+          { text: 'Add a Keyboard Key, tap it, and press Space. This is your pedal.', part: 'key', hint: 'Tap the keycap without dragging it, then press the Space bar.', check: () => partsOf('key').some(k => k.state.code === 'Space') },
+          { text: 'Add a Blinker and tap it until it says "fast". It ticks once for each speed step.', part: 'clock', check: () => partsOf('clock').some(c => c.state.speed === 2) },
+          { text: 'Add a Register Chip (it remembers the speed) and an ALU Chip (it does + 1 and − 1).', part: 'register', check: () => has('register') && has('alu') },
+          { text: 'Make the speed loop: Register "out" → ALU "A", and ALU "out" → Register "in".', check: () => wired('register', 'out', 'alu', 'a') && wired('alu', 'out', 'register', 'in') },
+          { text: 'Add a Number Dial, set it to 1, and wire it into the ALU\'s "B". That\'s the size of each step.', part: 'dial', check: () => dialInto('alu', 'b', 1) },
+          { text: 'Add a NOT gate. Wire the Space key into it, and the NOT gate into the ALU\'s "subtract".', part: 'not', hint: 'With the pedal up, the ALU takes 1 away instead of adding it.', check: () => wired('key', 'out', 'not', 'a') && wired('not', 'out', 'alu', 'sub') },
+          { text: 'Add two Compare Chips, and wire the Register\'s "out" into the "A" of both.', part: 'compare', check: () => countWires('register', 'out', 'compare', 'a') >= 2 },
+          { text: 'Add a Number Dial set to 10 and wire it into the first Compare chip\'s "B". That\'s the top speed. (Leave the second one\'s B empty: that means 0.)', part: 'dial', check: () => dialInto('compare', 'b', 10) },
+          { text: 'Add an AND gate for "speed up": the Space key and the first Compare chip\'s "A < B" go into it.', part: 'and', hint: 'Speed up only while the pedal is pressed AND the speed is still below 10.', check: () => wired('key', 'out', 'and') && wired('compare', 'lt', 'and') },
+          { text: 'Add an AND gate for "slow down": the NOT gate and the second Compare chip\'s "A > B" go into it.', part: 'and', hint: 'Slow down only while the pedal is up AND the speed is still above 0.', check: () => wired('not', 'out', 'and') && wired('compare', 'gt', 'and') },
+          { text: 'Add an OR gate, and wire both of those AND gates into it.', part: 'or', check: () => countWires('and', 'out', 'or') >= 2 },
+          { text: 'Add one more AND gate: the OR gate and the Blinker go into it, and its output goes to the Register\'s "store".', part: 'and', hint: 'The register only changes on a tick of the Blinker, and only when it\'s allowed to speed up or slow down.', check: () => wired('or', 'out', 'and') && wired('clock', 'out', 'and') && wired('and', 'out', 'register', 'store') },
+          { text: 'Wire the Register\'s "out" to the motor driver\'s "A speed" (it replaces the old speed dial\'s wire).', check: () => wired('register', 'out', 'driver', 'speedA') },
+          { text: 'Wire the second Compare chip\'s "A > B" to the motor driver\'s "A fwd", so the car drives whenever the speed is above 0.', hint: 'It replaces the ↑ key\'s wire. You can throw the old speed dial and ↑ key away now.', check: () => wired('compare', 'gt', 'driver', 'fwdA') },
+          { text: 'Hold Space and watch the Register count up to 10. The car gets faster!', once: true, check: () => registerAt(10) },
+          { text: 'Now let go: the speed counts back down and the car rolls to a stop.', check: () => registerAt(0) && circuit.comps.some(c => c.type === 'chassisCar' && getRt(c).pose && getRt(c).pose.left === 0) },
         ],
       },
     ],
