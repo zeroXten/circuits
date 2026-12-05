@@ -36,8 +36,9 @@ const newProjectId = () => 'p' + Date.now().toString(36) + Math.random().toStrin
 function shape(circ) {
   return JSON.stringify({
     comps: circ.comps.map(c => [c.id, c.type, c.x, c.y, c.name || '',
-      c.type === 'label' ? c.state.text : c.type === 'box' ? [c.state.w, c.state.h, c.state.closed, c.state.members] : 0]),
+      c.type === 'label' ? c.state.text : TYPES[c.type]?.container ? [c.state.w, c.state.h, c.state.closed, c.state.members] : 0]),
     wires: circ.wires.map(w => [w.from.c, w.from.p, w.to.c, w.to.p]),
+    arena: circ.arena || null,   // the chosen track, and My track if there is one
   });
 }
 
@@ -134,6 +135,7 @@ function startUntitled(name = 'Untitled circuit') {
 /* ---------- opening ---------- */
 
 function showCircuit(c) {
+  resetRuntime();
   circuit = sanitizeCircuit(copy(c));
   pan = { x: 0, y: 0 };
   sel = null;

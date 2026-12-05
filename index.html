@@ -10,8 +10,10 @@
   <div class="app">
     <header>
       <h1>⚡ Circuit Playground</h1>
+      <button class="chip primary" id="handbookBtn">📖 Handbook</button>
       <button class="chip primary" id="projectsBtn">📚 Examples</button>
       <button class="chip primary" id="myProjectsBtn">📂 My Projects</button>
+      <button class="chip arena-btn" id="arenaBtn" title="Show or hide the robot Arena">🏁 Arena</button>
       <div class="spacer"></div>
       <div class="project-title">
         <button class="project-name" id="projectName" title="Click to rename">Untitled circuit</button>
@@ -34,10 +36,16 @@
         </defs>
         <g id="world">
           <rect x="-20000" y="-20000" width="40000" height="40000" fill="url(#dots)"/>
+          <!-- Outside: closed boxes, wires, parts and plugs. -->
           <g id="boxes"></g>
           <g id="wires"></g>
           <g id="comps"></g>
           <g id="ports"></g>
+          <!-- In front: open boxes, then what is inside them, so the outside shows only faintly behind. -->
+          <g id="frontBoxes"></g>
+          <g id="frontWires"></g>
+          <g id="frontComps"></g>
+          <g id="frontPorts"></g>
           <g id="overlay"></g>
         </g>
       </svg>
@@ -46,6 +54,9 @@
         <span><i class="lg sig"></i>on / off</span>
         <span><i class="lg keys"></i>keys</span>
         <span><i class="lg num"></i>numbers</span>
+        <span><i class="lg pwr"></i>power</span>
+        <span><i class="lg axle"></i>axle</span>
+        <span><i class="lg rod"></i>steering</span>
       </div>
 
       <div id="welcome">
@@ -74,14 +85,41 @@
         <input type="file" id="importFile" accept=".json,application/json" multiple hidden>
       </div>
 
+      <div id="handbook" hidden></div>
+      <div id="guide" hidden></div>
+
       <div id="trash" title="Drop a part here to throw it away">🗑️</div>
       <div id="tip"></div>
     </main>
+
+    <section id="arena">
+      <div class="arena-bar">
+        <span class="arena-title">🏁 Arena</span>
+        <select id="trackSelect" title="Choose a track"></select>
+        <button class="chip" id="arenaEdit" title="Paint your own track">✏️ Edit track</button>
+        <button class="chip" id="arenaRestart" title="Put the robots back on the start">↺ Restart</button>
+        <button class="chip" id="arenaClose" title="Hide the Arena">✕</button>
+      </div>
+      <div class="arena-tools" id="arenaTools">
+        <button class="chip active" data-tool="wall">🧱 Wall</button>
+        <button class="chip" data-tool="line">〰️ Line</button>
+        <button class="chip" data-tool="lamp">💡 Lamp</button>
+        <button class="chip" data-tool="start" title="Tap the start again to turn it">🟢 Start</button>
+        <button class="chip" data-tool="finish">🏁 Finish</button>
+        <button class="chip" data-tool="erase">🧽 Eraser</button>
+        <button class="chip" data-empty title="Start again with just the outside walls">🗑️ Empty room</button>
+        <span class="arena-hint">Click or drag to paint. Robots wait while you build.</span>
+      </div>
+      <div class="arena-view"><canvas id="arenaCanvas"></canvas></div>
+    </section>
   </div>
 
   <script src="js/components.js"></script>
   <script src="js/app.js"></script>
   <script src="js/projects.js"></script>
   <script src="js/chips.js"></script>
+  <script src="js/computer.js"></script>
+  <script src="js/arena.js"></script>
+  <script src="js/handbook.js"></script>
 </body>
 </html>
