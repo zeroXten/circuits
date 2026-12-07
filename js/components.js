@@ -29,7 +29,7 @@ const CATEGORIES = [
   { id: 'kit', name: 'Robot Kit', color: '#e8590c', items: ['chassis2', 'chassis4', 'chassisCar', 'kitBattery', 'driver', 'motor', 'wheel', 'servo', 'kitBump', 'kitLine', 'kitLight', 'kitDist'] },
   { id: 'robots', name: 'Ready-made Robots', color: '#0a8fd1', items: ['bot', 'car'] },
   { id: 'computer', name: 'Computer Parts', color: '#d9480f', items: ['program', 'pc', 'decoder', 'register', 'alu', 'picker'] },
-  { id: 'layout', name: 'Labels, Notes & Boxes', color: '#5b6b8c', items: ['label', 'note', 'box'] },
+  { id: 'layout', name: 'Labels, Notes & Boxes', color: '#5b6b8c', items: ['label', 'note', 'box', 'pcb'] },
 ];
 
 /* ---------- helpers ---------- */
@@ -1090,6 +1090,26 @@ const TYPES = {
     inputs: [sig('power', 'power')], outputs: [num('out', 'dist')],
     eval: (c, i, ctx) => ({ out: i.power && typeof ctx.rt(c).reading === 'number' ? ctx.rt(c).reading : null }),
     draw: () => `<circle cx="44" cy="32" r="9" fill="#2e3150" stroke="#fff" stroke-width="2"/><circle cx="64" cy="32" r="9" fill="#2e3150" stroke="#fff" stroke-width="2"/>`,
+  },
+
+  /* Circuit board */
+  pcb: {
+    label: 'Circuit Board', icon: '🟩', color: '#1e6b3a', w: 640, h: 420, frameless: true, container: true,
+    desc: 'A board to build tidy circuits on, like a real circuit board. Parts snap to its grid, and wires between parts on the board are drawn as neat copper traces that go round the parts. Use the button in its title bar to show or hide the traces.',
+    inputs: [], outputs: [],
+    init: () => ({ w: 640, h: 420, members: [], traces: true }),
+    size: c => ({ w: Math.max(c.state.w, 200), h: Math.max(c.state.h, 120) }),
+    draw: c => {
+      const { w, h } = TYPES.pcb.size(c), on = c.state.traces !== false;
+      return `<rect class="pcbfill" width="${w}" height="${h}" rx="10"/><rect class="pcbgrid" x="6" y="34" width="${w - 12}" height="${h - 40}" rx="6"/>` +
+        `<rect class="boxframe pcbframe" width="${w}" height="${h}" rx="10"/>` +
+        `<path class="pcbtitle" d="M0,10 a10,10 0 0 1 10,-10 h${w - 20} a10,10 0 0 1 10,10 v20 h-${w} z"/>` +
+        // The traces button sits at the left, so the wire legend in the corner never covers it.
+        `<g data-pcbtoggle="1" class="key"><rect x="8" y="5" width="108" height="20" rx="10" fill="${on ? '#d4a04c' : '#fff'}"/>` +
+        `<text x="62" y="19" text-anchor="middle" class="t-tiny" style="fill:#2e3150">${on ? 'traces: showing' : 'traces: hidden'}</text></g>` +
+        `<text x="128" y="20" class="t-tag" data-rename="1">${esc(c.name || 'Circuit Board')}</text>` +
+        `<g data-resize="1" class="resize"><path d="M${w - 4},${h - 18} L${w - 18},${h - 4} M${w - 4},${h - 10} L${w - 10},${h - 4}" style="stroke:#9fd3b0"/><rect x="${w - 24}" y="${h - 24}" width="24" height="24" fill="transparent"/></g>`;
+    },
   },
 
   /* Labels & boxes */

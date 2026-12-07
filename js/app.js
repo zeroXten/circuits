@@ -287,6 +287,10 @@ function dropBoxFor(c) {
 function settleIntoBox(c) {
   if (isContainer(c)) return;
   const target = dropBoxFor(c);
+  if (target && target.type === 'pcb') {
+    c.x = target.x + Math.round((c.x - target.x) / 20) * 20;
+    c.y = target.y + Math.round((c.y - target.y) / 20) * 20;
+  }
   for (const b of circuit.comps) {
     if (!isContainer(b)) continue;
     const m = (b.state.members || []).filter(id => id !== c.id);
@@ -510,6 +514,7 @@ function renderWires(now, front) {
     const { w, h } = sizeOf(box);
     return { pos: { x: box.x + (isSource ? w : 0), y: box.y + h / 2 }, side: isSource ? 'right' : 'left' };
   };
+  const onBoard = typeof pcbBoardMap === 'function' ? pcbBoardMap() : new Map();   // circuit boards (pcb.js)
   for (const w of circuit.wires) {
     const a = compById(w.from.c), b = compById(w.to.c);
     if (!a || !b) continue;
@@ -519,11 +524,17 @@ function renderWires(now, front) {
     if ((da.inner && a.state.closed) || (db.inner && b.state.closed)) continue;
     if (hiddenBy.has(a.id) && hiddenBy.has(b.id)) continue;
     const type = wireType(w), ea = endAt(a, w.from.p, true), eb = endAt(b, w.to.p, false);
-    const { d, pts } = curve(ea.pos, eb.pos, ea.side, eb.side);
+    let { d, pts } = curve(ea.pos, eb.pos, ea.side, eb.side);
+    // Between two parts on the same circuit board, the wire is a tidy copper trace instead
+    // (or not drawn at all while the board's traces are hidden, unless you point at one of its parts).
+    const pcb = onBoard.get(a.id);
+    const trace = pcb && pcb === onBoard.get(b.id) ? routeBoard(pcb).get(w.id) : null;
     const isSel = sel?.kind === 'wire' && sel.id === w.id;
+    if (trace && pcb.state.traces === false && !isSel && pcbHover !== a.id && pcbHover !== b.id) continue;
+    if (trace) { d = trace.d; pts = [trace.mid, trace.mid, trace.mid, trace.mid]; }
     s += '<g class="wire">';
     if (isSel) s += `<path d="${d}" class="w-sel" stroke-width="${type === 'num' ? 22 : 18}"/>`;
-    s += wireBody(type, d, pts, getRt(a).out[w.from.p], now, w.id);
+    s += trace ? traceBody(type, d, getRt(a).out[w.from.p], now, trace.mid) : wireBody(type, d, pts, getRt(a).out[w.from.p], now, w.id);
     s += `<path d="${d}" class="w-hit" data-wire="${w.id}"/>`;
     if (isSel) {
       const m = bez(pts, 0.3);
@@ -707,6 +718,9 @@ board.addEventListener('pointerdown', e => {
   const boxToggle = tg.closest('[data-boxtoggle]');
   if (boxToggle) { const b = compById(boxToggle.closest('.comp').dataset.id); if (b) { toggleBox(b); sel = { kind: 'comp', id: b.id }; } return; }
 
+  const pcbToggle = tg.closest('[data-pcbtoggle]');
+  if (pcbToggle) { const b = compById(pcbToggle.closest('.comp').dataset.id); if (b) { b.state.traces = b.state.traces === false; sel = { kind: 'comp', id: b.id }; } return; }
+
   const resize = tg.closest('[data-resize]');
   if (resize) {
     const b = compById(resize.closest('.comp').dataset.id), { w: bw, h: bh } = sizeOf(b);
@@ -736,7 +750,8 @@ board.addEventListener('pointerdown', e => {
   }
 
   const compEl = tg.closest('.comp');
-  if (compEl && !tg.classList.contains('boxfill')) {
+  // Pressing the empty inside of an open box or a circuit board pans, rather than grabbing it.
+  if (compEl && !tg.classList.contains('boxfill') && !tg.classList.contains('pcbfill') && !tg.classList.contains('pcbgrid')) {
     const c = compById(compEl.dataset.id);
     if (!c) return;
     sel = { kind: 'comp', id: c.id };
@@ -1339,6 +1354,27 @@ const EXAMPLES = {
       b.wire(or2, 'out', bulb, 'in');
     },
   },
+  votingPcb: {
+    icon: '🟩', name: 'Voting machine (circuit board)', blurb: 'The voting machine built on a circuit board, with tidy copper traces.',
+    tip: 'The same voting machine, built on a Circuit Board: its wires are drawn as neat copper traces that go round the parts. Press "traces: showing" to hide them, then point at a part to see just its connections.',
+    build(b) {
+      const pcb = b.add('pcb', 20, 20);
+      pcb.state.w = 880; pcb.state.h = 460; pcb.name = 'Voting board';
+      const at = (type, x, y) => b.add(type, 20 + x, 20 + y);
+      const A = at('onoff', 40, 60), B = at('onoff', 40, 200), C = at('onoff', 40, 340);
+      A.name = 'Voter A'; B.name = 'Voter B'; C.name = 'Voter C';
+      const ab = at('and', 240, 60), bc = at('and', 240, 200), ac = at('and', 240, 340);
+      const or1 = at('or', 440, 120), or2 = at('or', 600, 220), bulb = at('bulb', 760, 200);
+      bulb.name = 'Yes wins!'; bulb.state.color = 2;
+      for (const c of [A, B, C, ab, bc, ac, or1, or2, bulb]) settleIntoBox(c);
+      b.wire(A, 'out', ab, 'a'); b.wire(B, 'out', ab, 'b');
+      b.wire(B, 'out', bc, 'a'); b.wire(C, 'out', bc, 'b');
+      b.wire(A, 'out', ac, 'a'); b.wire(C, 'out', ac, 'b');
+      b.wire(ab, 'out', or1, 'a'); b.wire(bc, 'out', or1, 'b');
+      b.wire(or1, 'out', or2, 'a'); b.wire(ac, 'out', or2, 'b');
+      b.wire(or2, 'out', bulb, 'in');
+    },
+  },
   switchCode: {
     icon: '🔑', name: 'Secret switch code', blurb: 'Only one pattern of switches unlocks it.',
     tip: 'Find the secret pattern of switches that lights the bulb! (Hint: look at which switches go through a NOT gate.) Then move the NOT gates around to make your own code.',
@@ -1658,6 +1694,11 @@ const HELP = {
   voting: [
     ['❓', 'How it works', 'Each AND gate checks one pair of voters.', 'The OR gates light the bulb if ANY pair', 'both voted yes, so two out of three wins.'],
     ['💡', 'Try this', 'Can you make it need all three votes?', '(Hint: you only need AND gates.)'],
+  ],
+  votingPcb: [
+    ['❓', 'Circuit boards', 'Parts on a Circuit Board snap to its grid.', 'Wires between them become copper traces with', 'square corners that go round the parts.'],
+    ['💡', 'Try this', 'Drag a gate to a new spot on the board:', 'the traces find a new way round.', 'Compare it with the ordinary Voting machine example.'],
+    ['ℹ️', 'Hiding the traces', 'Press "traces: showing" in the board\'s title bar.', 'Then point at a part to see what it\'s wired to.'],
   ],
   switchCode: [
     ['❓', 'How it works', 'A switch that goes through a NOT gate must be', 'OFF to help. The AND gates need every switch', 'to be right before the bulb lights.'],

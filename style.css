@@ -470,6 +470,14 @@ aside h3::before {
 .comp.selected .boxframe { stroke: #ff4d8d; }
 .comp.drop-target .boxframe { stroke: #2bb673; stroke-dasharray: none; }
 .comp.drop-target .boxfill { fill: #def3e8; }
+
+/* circuit boards */
+.pcbfill { fill: #1e6b3a; }
+.pcbgrid { fill: url(#pcbdots); pointer-events: none; }
+.pcbframe { stroke: #0f4524; stroke-dasharray: none; }
+.pcbtitle { fill: #0f4524; }
+.comp.drop-target .pcbfill { fill: #2a8a4c; }
+.trace { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .boxtitle { fill: #5b6b8c; }
 .boxtitle.kit { fill: #e8590c; }
 
